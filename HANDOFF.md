@@ -102,7 +102,7 @@
   * GitHub Actions CI: `48483075554` (`refactor(td5): require rust and make ml advisory`) **`SUCCESS`** in `1m16s`.
   * Live daemon (`cognios_as_daemon.py`) + Streamlit (`http://127.0.0.1:8501`): verified across all 4 views + Config/Help dialogs (`0` UI exceptions, `0` log errors, clean `SIGTERM` shutdown `exit 0`, `graceful_shutdown=1`, `process_state_registry=0`, `os_doctor.db` `6` calibration ticks).
 * **Active / In-Progress:**
-  * `0` open GitHub PRs; **`R0`–`R4` and `TD1`–`TD5` complete**. There is no active ordered recovery item.
+  * `0` open GitHub PRs; **`R0`–`R4` and `TD1`–`TD5` complete**. There is no active ordered recovery item. A post-TD5 docs-only CI rerun exposed a shared-runner timing edge (`0.0558 ms` vs the `0.050 ms` ring assertion); the regression ceiling is now `0.075 ms` while the measured target remains `<0.05 ms` (`0.0266 ms` locally).
 * **Constraints / Gotchas:**
   * `tests/test_code_health.py` forbids SQLite connections, network calls, and `sklearn.fit()` at module import time in non-test `.py` files, and requires all non-test `.py` modules to remain reachable from the 6 `ENTRYPOINTS` (`main.py`, `cognios_as_daemon.py`, `dashboard/app.py`, `os_doctor/os_doctor_db.py`, `os_doctor/i_forest_train.py`, `focusos/models/classifier.py`).
   * Pruned heavy packages (`sqlalchemy`, `matplotlib`, `seaborn`, `umap`) must remain absent (enforced in `.github/workflows/code-health.yml`).
