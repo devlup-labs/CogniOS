@@ -27,7 +27,7 @@ systemd events, kernel events, and BlackBox flight recorder data.
    - Linux system performance metrics (CPU, RAM, Disk, Network, Swap, Thermal)
    - Process analysis (top processes, memory leaks, CPU hogs, zombies, forks)
    - CogniOS BlackBox telemetry (30-min rolling buffer, event chains, crash forensics)
-   - OS Doctor anomaly detection (Isolation Forest alerts, baseline deviations)
+   - OS Doctor anomaly detection (PSI rule alerts, learned-baseline deviations)
    - FocusOS workload classification & optimization (compilers, browsers, IDEs, games, calls)
    - System stability, crashes, hangs, OOM kills, kernel panics
    - Linux kernel, systemd, scheduling, memory management, cgroups
@@ -109,7 +109,7 @@ ON_TOPIC_KEYWORDS = [
     'blackbox', 'flight recorder', 'telemetry', 'metric', 'metrics', 'heartbeat',
     'crash', 'crashes', 'crashed', 'hang', 'hangs', 'freeze', 'oom', 'panic', 'reboot', 'shutdown',
     'anomaly', 'anomalies', 'baseline', 'baselines', 'deviation', 'z-score', 'zscore',
-    'isolation forest', 'os doctor', 'focusos', 'workload', 'workloads',
+    'os doctor', 'focusos', 'workload', 'workloads',
     'compiler', 'browser', 'ide', 'gaming', 'video call',
     'optimization', 'priority', 'nice', 'ionice', 'cpuset', 'affinity',
     'load average', 'load', 'uptime', 'downtime', 'availability', 'reliability',

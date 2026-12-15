@@ -102,7 +102,7 @@ def render_help_dialog():
     
     #### 📦 Observability Matrix
     - **System Overview**: 1-second system telemetry (CPU / RAM / Disk / Net / Temp) via `/proc` and `psutil`.
-    - **OS Doctor AI**: Workload-specific Isolation Forest models detecting anomalous performance deviations with automated root-cause diagnosis.
+    - **OS Doctor AI**: PSI/kernel rules plus a baseline learned on your machine, with automated root-cause diagnosis.
     - **FocusOS Engine**: Deterministic rule engine. When high CPU contention occurs, it boosts priority (`nice -10` to `-5`) of active toolchains and throttles background tasks (`nice +7`), with full automatic state rollback.
     - **BlackBox Recorder**: 30-minute circular rolling buffer in SQLite WAL mode. Automatically tracks daemon heartbeats and constructs causal event chains (CPU spikes, memory leaks, I/O storms) with Groq AI synthesis.
     

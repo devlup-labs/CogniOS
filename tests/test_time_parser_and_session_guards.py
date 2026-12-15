@@ -23,6 +23,7 @@ import dashboard.data_provider as dp
 import db
 from focusos.state_manager import WorkloadState, WorkloadStateManager
 from os_doctor import alerts_db, featuring, llm_layer
+from os_doctor.detector import flag_anomaly
 from os_doctor.featuring import (
     ML_FEATURES as OS_DOCTOR_FEATURES,
     build_unified_vector,
@@ -30,8 +31,6 @@ from os_doctor.featuring import (
     extract_and_engineer_sys,
     get_inference_payload_predict,
 )
-from os_doctor.i_forest_predict import flag_anomaly
-from os_doctor.os_doctor_db import generate_linux_workload_dataframe
 from utils.helpers import (
     format_local_hms,
     format_utc_iso,
@@ -285,10 +284,10 @@ class TestTimeParserAndSessionGuards(unittest.TestCase):
                 self.assertIsNone(meta)
 
                 res_stale = flag_anomaly(
-                    get_workload_id=lambda: (2, 0.90),
+                    payload_provider=lambda: get_inference_payload_predict(telem_db),
                     max_ticks=2,
                     poll_interval=0.0,
-                    db_path=telem_db,
+                    state_path="",
                 )
                 self.assertEqual(res_stale, [])
                 self.assertFalse(os.path.exists(temp_alerts_db))
@@ -320,8 +319,7 @@ class TestTimeParserAndSessionGuards(unittest.TestCase):
             active_db = os.path.join(tmpdir, "active_dedup.db")
             conn = db.create_connection(active_db)
             db.init_layer2_db(conn)
-            idle_df, _ = generate_linux_workload_dataframe(0, n_rows=256, seed=99)
-            base_row = idle_df.iloc[0].to_dict()
+            base_row = {"cpu_usage_percent": 12.0, "memory_percent": 41.0}
             start_active = datetime.now(timezone.utc) - timedelta(seconds=125)
             for i in range(125):
                 ts = format_utc_iso(start_active + timedelta(seconds=i))
@@ -340,24 +338,15 @@ class TestTimeParserAndSessionGuards(unittest.TestCase):
             conn.close()
 
             with patch.object(alerts_db, "ALERTS_DB_PATH", temp_alerts_db):
-                # Run 1 with 3 polling ticks on unchanged DB -> scores id=125 only ONCE
+                # 3 polling ticks on an unchanged DB score the newest row only ONCE
                 run1 = flag_anomaly(
-                    get_workload_id=lambda: (0, 0.91),
+                    payload_provider=lambda: get_inference_payload_predict(active_db),
                     max_ticks=3,
                     poll_interval=0.0,
-                    db_path=active_db,
+                    state_path="",
                 )
                 self.assertEqual(len(run1), 1)
-                self.assertTrue(run1[0]["is_anomaly"])
-
-                # Run 2 (simulated OS Doctor restart) before any new row arrives -> skips already-scored id=125
-                run2 = flag_anomaly(
-                    get_workload_id=lambda: (0, 0.91),
-                    max_ticks=2,
-                    poll_interval=0.0,
-                    db_path=active_db,
-                )
-                self.assertEqual(run2, [])
+                self.assertIsNotNone(run1[0]["alert"])
 
                 aconn = sqlite3.connect(temp_alerts_db)
                 alert_count = aconn.execute("SELECT COUNT(*) FROM alerts").fetchone()[0]

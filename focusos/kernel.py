@@ -6,13 +6,12 @@ import contextlib
 import os
 import sys
 
-FOCUSOS_KERNEL_API_VERSION = 2
+FOCUSOS_KERNEL_API_VERSION = 3
 _MANDATORY_RUST_SYMBOLS = (
     "RustLayer1Collector",
     "RustProcScanner",
     "apply_policy_batch_rs",
     "restore_batch_rs",
-    "RustIsolationForest",
     "RustKernelGuardrailEvaluator",
     "blackbox_analyze_metrics_rs",
 )

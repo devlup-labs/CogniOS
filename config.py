@@ -18,22 +18,8 @@ TELEMETRY_PRUNE_INTERVAL_SEC = 60  # Run telemetry retention cleanup once every 
 OS_DOCTOR_DB_PATH = os.path.join(BASE_DIR, "os_doctor.db")
 ALERTS_DB_PATH = os.path.join(BASE_DIR, "os_doctor", "alerts.db")
 ALERTS_TABLE_NAME = "alerts"
-OS_DOCTOR_MODELS_DIR = os.path.join(BASE_DIR, "os_doctor", "models")
-OS_DOCTOR_HOST_MODELS_DIR = os.path.join(BASE_DIR, "os_doctor", "host_models")
 
-# Rolling per-workload host IQR calibration settings (bounded healthy window)
-OS_DOCTOR_ROLLING_WINDOW = 120
-OS_DOCTOR_ROLLING_MIN_TICKS = 5
-OS_DOCTOR_ROLLING_WARMUP_TICKS = 20
-OS_DOCTOR_ROLLING_MAX_BLEND = 0.80
-
-# Persistent host feature reservoir & rate-limited background refit settings
-OS_DOCTOR_RESERVOIR_CAP = 1024
-OS_DOCTOR_REFIT_MIN_ROWS = 256
-OS_DOCTOR_REFIT_COOLDOWN_SEC = 1800.0
-OS_DOCTOR_REFIT_MIN_NEW_ROWS = 64
-
-# Stateful multi-tick kernel guardrail persistence & DVFS thermal cooldown
+# OS Doctor detector: PSI/kernel rules plus a baseline learned on this host
 OS_DOCTOR_GUARDRAIL_PERSISTENCE_TICKS = 3  # consecutive checks (15 s) before a rule alerts
 OS_DOCTOR_BASELINE_CAPACITY = 1440         # 2 h of 5 s samples
 OS_DOCTOR_BASELINE_MIN_SAMPLES = 720       # 1 h of learning before learned deviations can alert
@@ -41,47 +27,6 @@ OS_DOCTOR_Z_THRESHOLD = 6.0
 OS_DOCTOR_Z_PERSISTENCE_CHECKS = 3
 OS_DOCTOR_BASELINE_PATH = os.path.join(BASE_DIR, "os_doctor", "baseline.json")
 OS_DOCTOR_GUARDRAIL_DVFS_THERMAL_COOLDOWN = 3
-
-# Workload-specific baselines.
-# Integer ID -> { name, table, model_path, scaler_path }
-# 0 = Idle, 1 = Browsing, 2 = Coding, 3 = Gaming
-WORKLOADS = {
-    0: {
-        "name": "idle",
-        "table": "os_doctor_train_i",
-        "model_path": os.path.join(OS_DOCTOR_MODELS_DIR, "iso_forest_idle.json"),
-        "scaler_path": os.path.join(OS_DOCTOR_MODELS_DIR, "scaler_idle.json"),
-    },
-    1: {
-        "name": "browsing",
-        "table": "os_doctor_train_b",
-        "model_path": os.path.join(OS_DOCTOR_MODELS_DIR, "iso_forest_browsing.json"),
-        "scaler_path": os.path.join(OS_DOCTOR_MODELS_DIR, "scaler_browsing.json"),
-    },
-    2: {
-        "name": "coding",
-        "table": "os_doctor_train_c",
-        "model_path": os.path.join(OS_DOCTOR_MODELS_DIR, "iso_forest_coding.json"),
-        "scaler_path": os.path.join(OS_DOCTOR_MODELS_DIR, "scaler_coding.json"),
-    },
-    3: {
-        "name": "gaming",
-        "table": "os_doctor_train_g",
-        "model_path": os.path.join(OS_DOCTOR_MODELS_DIR, "iso_forest_gaming.json"),
-        "scaler_path": os.path.join(OS_DOCTOR_MODELS_DIR, "scaler_gaming.json"),
-    },
-}
-
-# Untracked runtime host-adapted baselines (written by BackgroundHostRefitter).
-HOST_WORKLOADS = {
-    wid: {
-        "name": cfg["name"],
-        "table": cfg["table"],
-        "model_path": os.path.join(OS_DOCTOR_HOST_MODELS_DIR, os.path.basename(cfg["model_path"])),
-        "scaler_path": os.path.join(OS_DOCTOR_HOST_MODELS_DIR, os.path.basename(cfg["scaler_path"])),
-    }
-    for wid, cfg in WORKLOADS.items()
-}
 
 # FocusOS Rule Engine Config
 RULE_CPU_ACTIVE_THRESHOLD = 2.0   # process CPU% to be "relevant"

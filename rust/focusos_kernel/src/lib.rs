@@ -7,14 +7,13 @@ mod proc_scanner;
 mod telemetry;
 
 use once_cell::sync::Lazy;
-use pyo3::exceptions::{PyIOError, PyValueError};
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
 use regex::{escape, RegexSet};
-use serde::Deserialize;
 use serde_json::Value;
 
-const FOCUSOS_KERNEL_API_VERSION: u32 = 2;
+const FOCUSOS_KERNEL_API_VERSION: u32 = 3;
 const PROCESS_VOCAB_JSON: &str = include_str!("../../../focusos/rules/process_vocab.json");
 
 const BUCKET_NAMES: [&str; 6] = [
@@ -742,308 +741,6 @@ pub fn engineer_os_doctor_sys_rs(
     Ok(vec24)
 }
 
-#[derive(Deserialize)]
-struct JsonTreeEntry {
-    cl: Vec<i32>,
-    cr: Vec<i32>,
-    f: Vec<i32>,
-    t: Vec<f64>,
-    c: Vec<f64>,
-}
-
-#[derive(Deserialize)]
-struct JsonIsolationForestFile {
-    n_trees: usize,
-    max_nodes: usize,
-    n_features_in: usize,
-    denom: f64,
-    offset: f64,
-    trees: Vec<JsonTreeEntry>,
-}
-
-#[pyclass(frozen)]
-pub struct RustIsolationForest {
-    children_left: Vec<i32>,
-    children_right: Vec<i32>,
-    feature: Vec<i32>,
-    threshold: Vec<f64>,
-    contrib: Vec<f64>,
-    n_trees: usize,
-    max_nodes: usize,
-    n_features: usize,
-    denom: f64,
-    offset: f64,
-}
-
-impl RustIsolationForest {
-    #[allow(clippy::too_many_arguments)]
-    fn from_parts(
-        children_left: Vec<i32>,
-        children_right: Vec<i32>,
-        feature: Vec<i32>,
-        threshold: Vec<f64>,
-        contrib: Vec<f64>,
-        n_trees: usize,
-        max_nodes: usize,
-        n_features: usize,
-        denom: f64,
-        offset: f64,
-    ) -> Result<Self, String> {
-        let total = n_trees
-            .checked_mul(max_nodes)
-            .ok_or_else(|| "IsolationForest table overflow".to_string())?;
-        if children_left.len() != total
-            || children_right.len() != total
-            || feature.len() != total
-            || threshold.len() != total
-            || contrib.len() != total
-        {
-            return Err("IsolationForest table lengths do not match (n_trees, max_nodes)".to_string());
-        }
-        let max_n = max_nodes as i32;
-        let max_f = n_features as i32;
-        for i in 0..total {
-            if feature[i] >= max_f {
-                return Err("Feature index out of bounds in tree".to_string());
-            }
-            if children_left[i] >= max_n || children_right[i] >= max_n {
-                return Err("Child node index out of bounds in tree".to_string());
-            }
-        }
-        Ok(Self {
-            children_left,
-            children_right,
-            feature,
-            threshold,
-            contrib,
-            n_trees,
-            max_nodes,
-            n_features,
-            denom,
-            offset,
-        })
-    }
-
-    #[inline]
-    fn compute_score_sample_row(&self, xr_f64: &[f64]) -> f64 {
-        if self.denom == 0.0 || self.n_trees == 0 || !xr_f64.iter().all(|v| v.is_finite()) {
-            return 0.5;
-        }
-        let mut depth_sum = 0.0_f64;
-        for t in 0..self.n_trees {
-            let base = t * self.max_nodes;
-            let mut node = 0usize;
-            loop {
-                let feat = self.feature[base + node];
-                if feat < 0 {
-                    break;
-                }
-                let f_idx = feat as usize;
-                let x_f32_as_f64 = (xr_f64[f_idx] as f32) as f64;
-                let next = if x_f32_as_f64 <= self.threshold[base + node] {
-                    self.children_left[base + node]
-                } else {
-                    self.children_right[base + node]
-                };
-                if next < 0 {
-                    break;
-                }
-                node = next as usize;
-            }
-            depth_sum += self.contrib[base + node];
-        }
-        2.0_f64.powf(-depth_sum / self.denom)
-    }
-
-    fn from_json_str(raw: &str) -> Result<Self, String> {
-        let parsed: JsonIsolationForestFile =
-            serde_json::from_str(raw).map_err(|e| format!("Invalid forest JSON: {e}"))?;
-        if parsed.trees.len() != parsed.n_trees {
-            return Err(format!(
-                "Expected {} trees in JSON, found {}",
-                parsed.n_trees,
-                parsed.trees.len()
-            ));
-        }
-        let total = parsed
-            .n_trees
-            .checked_mul(parsed.max_nodes)
-            .ok_or_else(|| "IsolationForest JSON table overflow".to_string())?;
-        let mut children_left = vec![0i32; total];
-        let mut children_right = vec![0i32; total];
-        let mut feature = vec![-2i32; total];
-        let mut threshold = vec![0.0f64; total];
-        let mut contrib = vec![0.0f64; total];
-
-        for (t_idx, tree) in parsed.trees.iter().enumerate() {
-            let nc = tree.cl.len();
-            if nc > parsed.max_nodes
-                || tree.cr.len() != nc
-                || tree.f.len() != nc
-                || tree.t.len() != nc
-                || tree.c.len() != nc
-            {
-                return Err(format!(
-                    "Malformed node array lengths in tree {} (nc={}, max_nodes={})",
-                    t_idx, nc, parsed.max_nodes
-                ));
-            }
-            let base = t_idx * parsed.max_nodes;
-            children_left[base..base + nc].copy_from_slice(&tree.cl);
-            children_right[base..base + nc].copy_from_slice(&tree.cr);
-            feature[base..base + nc].copy_from_slice(&tree.f);
-            threshold[base..base + nc].copy_from_slice(&tree.t);
-            contrib[base..base + nc].copy_from_slice(&tree.c);
-        }
-
-        Self::from_parts(
-            children_left,
-            children_right,
-            feature,
-            threshold,
-            contrib,
-            parsed.n_trees,
-            parsed.max_nodes,
-            parsed.n_features_in,
-            parsed.denom,
-            parsed.offset,
-        )
-    }
-}
-
-#[pymethods]
-impl RustIsolationForest {
-    #[staticmethod]
-    pub fn from_json_file(py: Python<'_>, json_path: &str) -> PyResult<Self> {
-        let path_owned = json_path.to_string();
-        let raw = py
-            .allow_threads(|| std::fs::read_to_string(&path_owned))
-            .map_err(|e| PyIOError::new_err(format!("Failed reading '{json_path}': {e}")))?;
-        py.allow_threads(|| Self::from_json_str(&raw))
-            .map_err(PyValueError::new_err)
-    }
-
-    #[new]
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        children_left_bytes: &[u8],
-        children_right_bytes: &[u8],
-        feature_bytes: &[u8],
-        threshold_bytes: &[u8],
-        contrib_bytes: &[u8],
-        n_trees: usize,
-        max_nodes: usize,
-        n_features: usize,
-        denom: f64,
-        offset: f64,
-    ) -> PyResult<Self> {
-        let total = n_trees
-            .checked_mul(max_nodes)
-            .ok_or_else(|| PyValueError::new_err("IsolationForest table overflow"))?;
-        let expect_i32 = total
-            .checked_mul(4)
-            .ok_or_else(|| PyValueError::new_err("i32 buffer overflow"))?;
-        let expect_f64 = total
-            .checked_mul(8)
-            .ok_or_else(|| PyValueError::new_err("f64 buffer overflow"))?;
-        if children_left_bytes.len() != expect_i32
-            || children_right_bytes.len() != expect_i32
-            || feature_bytes.len() != expect_i32
-            || threshold_bytes.len() != expect_f64
-            || contrib_bytes.len() != expect_f64
-        {
-            return Err(PyValueError::new_err(
-                "IsolationForest buffer lengths do not match (n_trees, max_nodes)",
-            ));
-        }
-
-        let decode_i32 = |buf: &[u8]| -> Vec<i32> {
-            buf.chunks_exact(4)
-                .map(|c| i32::from_le_bytes(c.try_into().unwrap()))
-                .collect()
-        };
-        let decode_f64 = |buf: &[u8]| -> Vec<f64> {
-            buf.chunks_exact(8)
-                .map(|c| f64::from_le_bytes(c.try_into().unwrap()))
-                .collect()
-        };
-
-        Self::from_parts(
-            decode_i32(children_left_bytes),
-            decode_i32(children_right_bytes),
-            decode_i32(feature_bytes),
-            decode_f64(threshold_bytes),
-            decode_f64(contrib_bytes),
-            n_trees,
-            max_nodes,
-            n_features,
-            denom,
-            offset,
-        )
-        .map_err(PyValueError::new_err)
-    }
-
-    pub fn compute_score_sample_row_rs(&self, py: Python<'_>, row_bytes: &[u8]) -> PyResult<f64> {
-        let expect = self.n_features * 8;
-        if row_bytes.len() != expect {
-            return Err(PyValueError::new_err(format!(
-                "Expected {} bytes for row of {} f64 features, got {}",
-                expect,
-                self.n_features,
-                row_bytes.len()
-            )));
-        }
-        let xr: Vec<f64> = row_bytes
-            .chunks_exact(8)
-            .map(|c| f64::from_le_bytes(c.try_into().unwrap()))
-            .collect();
-        Ok(py.allow_threads(|| self.compute_score_sample_row(&xr)))
-    }
-
-    pub fn decision_function_row_rs(&self, py: Python<'_>, row_bytes: &[u8]) -> PyResult<f64> {
-        let s = self.compute_score_sample_row_rs(py, row_bytes)?;
-        Ok(-s - self.offset)
-    }
-
-    #[getter]
-    pub fn offset(&self) -> f64 {
-        self.offset
-    }
-
-    #[getter]
-    pub fn n_features(&self) -> usize {
-        self.n_features
-    }
-
-    pub fn decision_function_batch_rs(
-        &self,
-        py: Python<'_>,
-        rows_bytes: &[u8],
-        n_rows: usize,
-    ) -> PyResult<Vec<f64>> {
-        let expect = n_rows
-            .checked_mul(self.n_features)
-            .and_then(|v| v.checked_mul(8))
-            .ok_or_else(|| PyValueError::new_err("batch buffer overflow"))?;
-        if rows_bytes.len() != expect {
-            return Err(PyValueError::new_err("batch buffer length mismatch"));
-        }
-        let flat: Vec<f64> = rows_bytes
-            .chunks_exact(8)
-            .map(|c| f64::from_le_bytes(c.try_into().unwrap()))
-            .collect();
-        let nf = self.n_features;
-        Ok(py.allow_threads(|| {
-            let mut out = Vec::with_capacity(n_rows);
-            for r in 0..n_rows {
-                let s = self.compute_score_sample_row(&flat[r * nf..(r + 1) * nf]);
-                out.push(-s - self.offset);
-            }
-            out
-        }))
-    }
-}
-
 #[inline]
 fn np_round_places(val: f64, factor: f64) -> f64 {
     if val.is_finite() {
@@ -1453,10 +1150,8 @@ fn focusos_kernel(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(actuation::discover_policy_candidates_rs, m)?)?;
     m.add_function(wrap_pyfunction!(actuation::apply_policy_batch_rs, m)?)?;
     m.add_function(wrap_pyfunction!(actuation::restore_batch_rs, m)?)?;
-    m.add_class::<RustIsolationForest>()?;
     m.add_class::<proc_scanner::RustProcScanner>()?;
     m.add_class::<telemetry::RustLayer1Collector>()?;
-    m.add_class::<os_doctor_core::RustRollingIQRCalibrator>()?;
     m.add_class::<os_doctor_core::RustKernelGuardrailEvaluator>()?;
     Ok(())
 }
@@ -1503,7 +1198,7 @@ mod tests {
     }
 
     #[test]
-    fn test_os_doctor_sys_engineering_and_isolation_forest() {
+    fn test_os_doctor_sys_engineering() {
         let latest19 = vec![
             1.2, 250.0, 0.0, 42.5, 0.4, 1.1, 55.0, 0.0, 0.0, 0.5, 0.0, 1.5, 0.8, 0.9, 0.3, 0.0,
             0.0, 0.0, 0.1,
@@ -1515,35 +1210,6 @@ mod tests {
         assert!((vec24[4] - 1.25).abs() < 1e-9);
         assert!((vec24[18] - 25.0).abs() < 1e-9);
         assert!((vec24[21] - (2500.0 - 7300.0 / 3.0)).abs() < 1e-3);
-
-        let forest = RustIsolationForest {
-            children_left: vec![1, -1, -1],
-            children_right: vec![2, -1, -1],
-            feature: vec![0, -2, -2],
-            threshold: vec![0.5, -2.0, -2.0],
-            contrib: vec![0.0, 2.0, 6.0],
-            n_trees: 1,
-            max_nodes: 3,
-            n_features: 1,
-            denom: 4.0,
-            offset: -0.5,
-        };
-        let s_left = forest.compute_score_sample_row(&[0.0]);
-        let s_right = forest.compute_score_sample_row(&[1.0]);
-        assert!((s_left - 2.0_f64.powf(-0.5)).abs() < 1e-12);
-        assert!((s_right - 2.0_f64.powf(-1.5)).abs() < 1e-12);
-
-        let json_payload = r#"{
-            "n_trees": 1,
-            "max_nodes": 3,
-            "n_features_in": 1,
-            "denom": 4.0,
-            "offset": -0.5,
-            "trees": [{"cl":[1,-1,-1],"cr":[2,-1,-1],"f":[0,-2,-2],"t":[0.5,-2.0,-2.0],"c":[0.0,2.0,6.0]}]
-        }"#;
-        let parsed = RustIsolationForest::from_json_str(json_payload).expect("valid forest JSON");
-        assert!((parsed.compute_score_sample_row(&[0.0]) - s_left).abs() < 1e-12);
-        assert!((parsed.compute_score_sample_row(&[1.0]) - s_right).abs() < 1e-12);
     }
 
     #[test]

@@ -19,11 +19,12 @@ ENTRYPOINTS = (
     "main.py",
     "cognios_as_daemon.py",
     "dashboard/app.py",
-    "os_doctor/os_doctor_db.py",
-    "os_doctor/i_forest_train.py",
 )
 
 DELETED_FILES = (
+    "os_doctor/i_forest_predict.py",
+    "os_doctor/i_forest_train.py",
+    "os_doctor/os_doctor_db.py",
     "dashboard/desktop.py",
     "os_doctor/groq_diagnosis.py",
     "focusos/models/cluster_trainer.py",
@@ -371,11 +372,7 @@ print(json.dumps({"sqlite_calls": sqlite_calls, "fit_calls": fit_calls, "importe
             finally:
                 conn.close()
 
-    def test_05_sqlite3_training_and_removed_dependencies(self):
-        for rel in ("os_doctor/os_doctor_db.py", "os_doctor/i_forest_train.py"):
-            src = (REPO_ROOT / rel).read_text(encoding="utf-8")
-            self.assertNotIn("sqlalchemy", src.lower(), f"{rel} must not reference sqlalchemy.")
-
+    def test_05_removed_dependencies_and_detector_has_no_ml_imports(self):
         for manifest_rel in ("pyproject.toml", "requirements.txt", "check_requirements.py", "uv.lock"):
             manifest_text = (REPO_ROOT / manifest_rel).read_text(encoding="utf-8").lower()
             for pkg in REMOVED_PACKAGES:
@@ -385,36 +382,10 @@ print(json.dumps({"sqlite_calls": sqlite_calls, "fit_calls": fit_calls, "importe
                     f"Manifest '{manifest_rel}' still references removed package '{pkg}'.",
                 )
 
-        from os_doctor.i_forest_train import train_isolation_forest_model
-        from os_doctor.os_doctor_db import (
-            generate_linux_workload_dataframe,
-            write_to_os_doctor_train,
-        )
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            temp_train_db = os.path.join(tmpdir, "os_doctor.db")
-            temp_model = os.path.join(tmpdir, "iso_forest_idle.json")
-            temp_scaler = os.path.join(tmpdir, "scaler_idle.json")
-
-            df, timestamps = generate_linux_workload_dataframe(0, n_rows=256, seed=7)
-            with mock.patch.dict(sys.modules, {"sqlalchemy": None}):
-                written = write_to_os_doctor_train(
-                    df,
-                    timestamps,
-                    os_doctor_db_path=temp_train_db,
-                    workload_id=0,
-                )
-                self.assertEqual(written, 256)
-                model, scaler = train_isolation_forest_model(
-                    0,
-                    os_doctor_db_path=temp_train_db,
-                    model_path=temp_model,
-                    scaler_path=temp_scaler,
-                )
-                self.assertIsNotNone(model)
-                self.assertIsNotNone(scaler)
-                self.assertTrue(os.path.isfile(temp_model))
-                self.assertTrue(os.path.isfile(temp_scaler))
+        detector_src = (REPO_ROOT / "os_doctor" / "detector.py").read_text(encoding="utf-8")
+        for banned in ("import sklearn", "from sklearn", "import pandas", "import scipy", "IsolationForest"):
+            self.assertNotIn(banned, detector_src)
+        self.assertFalse((REPO_ROOT / "os_doctor" / "models").exists())
 
     def test_06_cli_profile_overhead_and_installer_command(self):
         install_sh = (REPO_ROOT / "install.sh").read_text(encoding="utf-8")

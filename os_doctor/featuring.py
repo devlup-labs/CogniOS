@@ -10,7 +10,6 @@ import numpy as np
 import pandas as pd
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-# single source of truth for where the fitted scaler lives (absolute path)
 import config
 from config import DB_PATH
 from focusos.kernel import get_rust_kernel
@@ -21,9 +20,8 @@ MAX_PROC_GAP_SEC = 15.0
 MAX_PROC_LAG_SEC = 15.0
 MAX_SESSION_STALE_SEC = 15.0
 
-# The 24 features the Isolation Forest is trained on, in a FIXED order.
-# os_doctor_db.py (training table), i_forest_train.py and inference all import
-# this list, so the column order can never drift between them.
+# The 24 features OS Doctor works on, in a FIXED order shared by the feature
+# builder, the rule guardrails and the learned-baseline detector.
 ML_FEATURES = [
     # A. scheduler / CPU contention
     "nr_running_per_core",
@@ -103,7 +101,7 @@ HOST_CALIBRATED_FEATURES = (
 
 # Deterministic Linux kernel guardrail thresholds: feature -> (comparator, threshold).
 # Catches zero-at-rest kernel stalls, pressure stalls, resource leaks, thermal throttling,
-# and single-feature faults regardless of random subspace sampling in IsolationForest.
+# and single-feature faults regardless of any learned baseline.
 KERNEL_GUARDRAIL_THRESHOLDS = {
     "uninterruptible_d_state_count":   ("ge", 2.0),
     "memory_percent":                  ("ge", 93.0),
@@ -231,7 +229,7 @@ def _evaluate_kernel_guardrails_py(row: dict, *, thermal_context_active: bool = 
 
     violations.sort(key=lambda item: item["ratio"], reverse=True)
     max_ratio = violations[0]["ratio"]
-    # Calibrate negative anomaly score in [-0.35, -0.15] matching IsolationForest scale
+    # Calibrate negative anomaly score in [-0.35, -0.15] matching the scale
     # consumed by llm_layer.py and dashboard/data_provider.py.
     guardrail_score = -min(0.35, max(0.15, 0.08 + 0.07 * max_ratio))
     return {
@@ -774,7 +772,7 @@ def extract_and_engineer_processes(
     proc_vec.attrs["_flat_dict"] = flat_proc_dict
     return proc_vec
 
-#   Separates the Isolation Forest input (the 24 ML_FEATURES) from
+#   Separates the detector input (the 24 ML_FEATURES) from
 #   human-readable metadata. Process data is NOT an ML feature any more;
 #   it is kept in the metadata for diagnosis after an anomaly is found.
     
@@ -824,235 +822,10 @@ def build_unified_vector(sys_vec, proc_vec, max_proc_lag_sec=MAX_PROC_LAG_SEC):
 # Placement in the pipeline (see docstrings below):
 
 #   raw telemetry -> extract features -> gradients -> rolling averages ->
-#   build_unified_vector() [concatenation + metadata removal] ->
-#   >>> SCALING HAPPENS HERE <<< -> Isolation Forest
+#   build_unified_vector() [concatenation + metadata removal] -> os_doctor.detector
 #
-# RobustScaler is used (median/IQR-based) instead of StandardScaler or
+# Metadata (PID, PPID, process name) is never part of the feature vector.
 
-# Metadata (PID, PPID, process name) is never touched — it was already stripped out by build_unified_vector() before this stage runs.
-
-
-SCALER_SCHEMA_VERSION = 1
-SCALER_FORMAT = "cognios.os_doctor.robust_scaler"
-
-
-class JsonRobustScaler:
-    """
-    Portable JSON-backed RobustScaler replacement (pure NumPy, zero pickle/joblib dependency).
-
-    Persists feature medians (`center_`), IQRs (`scale_`), ordered `feature_names_in_`,
-    and IsolationForest `threshold_` / `offset_` metadata in a versioned JSON artifact.
-    """
-
-    def __init__(
-        self,
-        center: list[float],
-        scale: list[float],
-        feature_names: list[str] | None = None,
-        *,
-        threshold: float = 0.0,
-        offset: float = 0.0,
-    ):
-        names = list(feature_names) if feature_names is not None else list(ML_FEATURES)
-        self.center_ = np.asarray(center, dtype=np.float64)
-        raw_scale = np.asarray(scale, dtype=np.float64)
-        self.scale_ = np.where(raw_scale == 0.0, 1.0, raw_scale)
-        self.n_features_in_ = int(len(self.center_))
-        if len(self.scale_) != self.n_features_in_:
-            raise ValueError(
-                f"RobustScaler scale length ({len(self.scale_)}) != center length ({self.n_features_in_})."
-            )
-        if len(names) != self.n_features_in_:
-            raise ValueError(
-                f"RobustScaler feature_names length ({len(names)}) != center length ({self.n_features_in_})."
-            )
-        self.feature_names_in_ = np.asarray([str(f) for f in names], dtype=object)
-        self.threshold_ = float(threshold)
-        self.offset_ = float(offset)
-
-    def transform(self, X) -> np.ndarray:
-        arr = X.to_numpy(dtype=np.float64) if hasattr(X, "to_numpy") else np.asarray(X, dtype=np.float64)
-        if arr.shape[-1] != self.n_features_in_:
-            raise ValueError(
-                f"Input has {arr.shape[-1]} features, expected {self.n_features_in_}."
-            )
-        safe_scale = np.where(self.scale_ == 0.0, 1.0, self.scale_)
-        return (arr - self.center_) / safe_scale
-
-    def to_dict(self) -> dict:
-        return {
-            "schema_version": SCALER_SCHEMA_VERSION,
-            "format": SCALER_FORMAT,
-            "type": "RobustScaler",
-            "n_features_in": self.n_features_in_,
-            "feature_names": [str(f) for f in self.feature_names_in_],
-            "center": [float(v) for v in self.center_],
-            "scale": [float(v) for v in self.scale_],
-            "threshold": float(self.threshold_),
-            "offset": float(self.offset_),
-        }
-
-    def save_json(self, scaler_path: str) -> None:
-        parent = os.path.dirname(os.path.abspath(scaler_path))
-        if parent:
-            os.makedirs(parent, exist_ok=True)
-        tmp_path = f"{scaler_path}.tmp.{os.getpid()}.{time.time_ns()}"
-        try:
-            with open(tmp_path, "w", encoding="utf-8") as fh:
-                json.dump(self.to_dict(), fh, indent=2)
-                fh.flush()
-            os.replace(tmp_path, scaler_path)
-        finally:
-            if os.path.exists(tmp_path):
-                try:
-                    os.remove(tmp_path)
-                except OSError:
-                    pass
-
-    @classmethod
-    def from_sklearn(
-        cls,
-        scaler,
-        feature_names: list[str] | None = None,
-        *,
-        threshold: float = 0.0,
-        offset: float = 0.0,
-    ) -> "JsonRobustScaler":
-        names = (
-            list(feature_names)
-            if feature_names is not None
-            else (
-                [str(f) for f in scaler.feature_names_in_]
-                if hasattr(scaler, "feature_names_in_")
-                else list(ML_FEATURES)
-            )
-        )
-        return cls(
-            center=scaler.center_.tolist(),
-            scale=scaler.scale_.tolist(),
-            feature_names=names,
-            threshold=threshold,
-            offset=offset,
-        )
-
-    @classmethod
-    def load_json(cls, scaler_path: str) -> "JsonRobustScaler":
-        with open(scaler_path, "r", encoding="utf-8") as fh:
-            payload = json.load(fh)
-        if not isinstance(payload, dict):
-            raise ValueError(f"Invalid scaler JSON at '{scaler_path}': expected JSON object.")
-        version = payload.get("schema_version")
-        if version != SCALER_SCHEMA_VERSION:
-            raise ValueError(
-                f"Unsupported scaler schema_version={version!r} in '{scaler_path}' "
-                f"(expected {SCALER_SCHEMA_VERSION})."
-            )
-        feature_names = payload.get("feature_names")
-        if not isinstance(feature_names, list) or feature_names != ML_FEATURES:
-            raise ValueError(
-                f"Scaler feature_names mismatch in '{scaler_path}': expected {ML_FEATURES}, got {feature_names!r}."
-            )
-        center = payload.get("center")
-        scale = payload.get("scale")
-        if not isinstance(center, list) or not isinstance(scale, list):
-            raise ValueError(f"Scaler '{scaler_path}' must contain 'center' and 'scale' lists.")
-        return cls(
-            center=center,
-            scale=scale,
-            feature_names=feature_names,
-            threshold=float(payload.get("threshold", 0.0)),
-            offset=float(payload.get("offset", 0.0)),
-        )
-
-
-def fit_and_save_scaler(
-    ml_features_df,
-    scaler_path,
-    *,
-    threshold: float = 0.0,
-    offset: float = 0.0,
-):
-    """
-    OFFLINE TRAINING ONLY.
-
-    Fits a RobustScaler on the historical/offline training feature matrix
-    and persists its medians, IQRs, feature names, and threshold metadata
-    as a versioned JSON artifact (`scaler_*.json`). This is the ONLY place
-    in the codebase where `.fit()` / `.fit_transform()` is called on the scaler.
-
-    Parameters
-    ----------
-    ml_features_df : pd.DataFrame
-        The full training-set numerical feature matrix (metadata already
-        removed, as produced by build_unified_vector / concatenation of
-        many historical ticks).
-    scaler_path : str
-        Where to persist the fitted JSON scaler.
-
-    Returns
-    -------
-    scaler : JsonRobustScaler (fitted)
-    ml_features_scaled_df : pd.DataFrame (scaled training features)
-    """
-    from sklearn.preprocessing import RobustScaler
-
-    ml_features_df = ml_features_df[ML_FEATURES]   # fixed column order
-    sk_scaler = RobustScaler()
-
-    scaled_array = sk_scaler.fit_transform(ml_features_df.values)  # fit ONLY here
-
-    ml_features_scaled_df = pd.DataFrame(
-        scaled_array,
-        columns=ml_features_df.columns,
-        index=ml_features_df.index,
-    )
-
-    json_scaler = JsonRobustScaler.from_sklearn(
-        sk_scaler,
-        feature_names=ML_FEATURES,
-        threshold=threshold,
-        offset=offset,
-    )
-    json_scaler.save_json(scaler_path)
-
-    return json_scaler, ml_features_scaled_df
-
-
-def load_scaler(scaler_path) -> JsonRobustScaler:
-    """
-    INFERENCE / RUNTIME ONLY.
-
-    Loads the previously fitted RobustScaler parameters from JSON (`scaler_*.json`)
-    without `joblib.load`. Never fits. Raises a clear error if training hasn't
-    happened yet or if the JSON schema is invalid.
-    """
-    if not os.path.exists(scaler_path):
-        raise FileNotFoundError(
-            f"No fitted scaler found at '{scaler_path}'. "
-            "Run offline training (fit_and_save_scaler) before starting "
-            "real-time inference."
-        )
-    return JsonRobustScaler.load_json(scaler_path)
-
-
-def scale_features(ml_features_df, scaler):
-    """
-    Applies an already-fitted scaler to a feature matrix. Used both at the
-    end of training (on validation data) and at every inference tick.
-    Only ever calls `.transform()` — never `.fit()` or `.fit_transform()`.
-
-    Metadata columns are never passed into this function; the caller is
-    expected to pass only the output of build_unified_vector()'s
-    ml_features_df, which already excludes PID/PPID/name columns.
-    """
-    ml_features_df = ml_features_df[ML_FEATURES]   # same order as at training time
-    scaled_array = scaler.transform(ml_features_df.values)
-
-    return pd.DataFrame(
-        scaled_array,
-        columns=ml_features_df.columns,
-        index=ml_features_df.index,
-    )
 
 def _has_bounded_offset_row(cursor: sqlite3.Cursor, table: str, min_rows: int) -> bool:
     """Bounded primary-key offset check avoiding full-table row count scans."""
@@ -1311,7 +1084,7 @@ def _has_warmed_up_session(
         return False
 
 
-def get_inference_payload_predict(db_path, scaler=None, now=None):
+def get_inference_payload_predict(db_path, now=None):
     """
     Centralized orchestration function called by the main daemon loop.
     Reuses a single cached SQLite connection across warm-up, system, and process queries.
@@ -1341,17 +1114,13 @@ def get_inference_payload_predict(db_path, scaler=None, now=None):
             print("Warning: System feature vector returned an empty frame. Skipping inference.")
             return None, None, None
 
-        ml_features_scaled_df = None
-        if scaler is not None:
-            ml_features_scaled_df = scale_features(ml_features_raw_df, scaler)
-
-        return ml_features_raw_df, ml_features_scaled_df, metadata
+        return ml_features_raw_df, None, metadata
     except Exception as e:
         print(f"Critical error during feature engineering pipeline orchestration: {e}")
         return None, None, None
 
 
-def get_inference_payload_from_frames(layer1_df, layer2_df, scaler=None, now=None):
+def get_inference_payload_from_frames(layer1_df, layer2_df, now=None):
     """Build the live OS Doctor payload directly from daemon-owned telemetry frames.
 
     ``layer1_df`` and ``layer2_df`` use the corresponding SQLite table schemas and
@@ -1452,44 +1221,7 @@ def get_inference_payload_from_frames(layer1_df, layer2_df, scaler=None, now=Non
                         fval = _to_float_or_nan(raw_val)
                         metadata[col] = round(fval, 2) if math.isfinite(fval) else 0.0
 
-        scaled_df = scale_features(raw_df, scaler) if scaler is not None else None
-        return raw_df, scaled_df, metadata
+        return raw_df, None, metadata
     except Exception as e:
         print(f"Critical error during in-memory feature engineering: {e}")
         return None, None, None
-
-
-def get_inference_payload_train(db_path, scaler=None, coerce_nulls=False, now=None):
-    req_sys = int(getattr(config, "OS_DOCTOR_L1_WINDOW", 30))
-    req_proc = int(getattr(config, "OS_DOCTOR_L2_WINDOW", 6))
-    try:
-        ml_features_df, metadata, warmup_counts = _extract_active_payload(
-            db_path, coerce_nulls=coerce_nulls, now=now
-        )
-        if warmup_counts is not None:
-            row_count_layer1, row_count_layer2 = warmup_counts
-            print(f"Pipeline Warm-up Phase: {row_count_layer1}/{req_sys} records collected. Skipping tick.")
-            print(f"Pipeline Warm-up Phase: {row_count_layer2}/{req_proc} records collected. Skipping tick.")
-            return None, None
-    except sqlite3.Error as e:
-        print(f"Database error during warm-up check: {e}")
-        return None, None
-
-    try:
-        if ml_features_df is None or ml_features_df.empty:
-            print("Warning: System feature vector returned an empty frame. Skipping inference.")
-            return None, None
-
-        if scaler is not None:
-            ml_features_df = scale_features(ml_features_df, scaler)
-
-        return ml_features_df, metadata
-
-    except Exception as e:
-        print(f"Critical error during feature engineering pipeline orchestration: {e}")
-        return None, None
-
-if __name__ == "__main__":
-    features, metadata = get_inference_payload_train(DB_PATH)
-    if features is not None:
-        print(features.T)

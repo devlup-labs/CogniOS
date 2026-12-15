@@ -50,13 +50,6 @@ from os_doctor.featuring import (
     extract_and_engineer_sys,
     get_cached_os_doctor_connection,
 )
-from os_doctor.i_forest_predict import (
-    RollingIQRCalibrator,
-    evaluate_anomaly_tick,
-    flag_anomaly,
-    load_available_models,
-)
-from os_doctor.os_doctor_db import generate_linux_workload_dataframe
 
 
 class TestRustParityAndInsights(unittest.TestCase):
@@ -162,73 +155,6 @@ class TestRustParityAndInsights(unittest.TestCase):
             process_state.clear_registry(db_path=opt_db)
             conn.close()
 
-    def test_05_os_doctor_rust_isolation_forest_sys_features_and_iqr_shrinkage(self):
-        """RustIsolationForest & engineer_os_doctor_sys_rs match sklearn/Python within 1e-9; zero joblib import on JSON startup."""
-        with patch.dict(sys.modules, {"joblib": None}):
-            models = load_available_models()
-        self.assertEqual(sorted(models.keys()), [0, 1, 2, 3])
-
-        # Verify RustIsolationForest parity against numpy tree fallback and raw sklearn traversal across all 4 workloads
-        rng = np.random.default_rng(2027)
-        for wid, bundle in models.items():
-            m = bundle["model"]
-            X_eval = rng.normal(loc=0.0, scale=2.5, size=(32, len(ML_FEATURES)))
-            for row in X_eval:
-                x2 = np.ascontiguousarray(row.reshape(1, -1), dtype=np.float64)
-                rs_score = float(m.decision_function(x2)[0])
-                with force_python_fallback():
-                    py_score = float(m.decision_function(x2)[0])
-                self.assertAlmostEqual(rs_score, py_score, delta=1e-9)
-            rs_batch = m.decision_function(X_eval)
-            with force_python_fallback():
-                py_batch = m.decision_function(X_eval)
-            np.testing.assert_allclose(rs_batch, py_batch, atol=1e-9, rtol=0.0)
-
-        # Bidirectional RollingIQRCalibrator shrinks 64 GB coding scale and catches 95% leak
-        coding_df, _ = generate_linux_workload_dataframe(2, n_rows=256, seed=71)
-        cal = RollingIQRCalibrator(window_size=40, min_ticks=5, warmup_ticks=15, max_blend=0.80)
-        for i in range(20):
-            row = coding_df.iloc[i].copy()
-            row["memory_percent"] = 22.0 + (i % 3) * 0.2
-            evaluate_anomaly_tick(
-                raw_df=pd.DataFrame([row], columns=ML_FEATURES),
-                metadata={"timestamp": f"2026-12-06T00:00:{i:02d}+00:00"},
-                workload_id=2,
-                focusos_confidence=0.90,
-                models=models,
-                calibrator=cal,
-                persist_alert=False,
-            )
-        # Unconfirmed confidence (< 0.65) must NOT add samples
-        before_cnt = cal.sample_count(2)
-        evaluate_anomaly_tick(
-            raw_df=coding_df.iloc[[21]][ML_FEATURES],
-            metadata={"timestamp": "2026-12-06T00:01:00+00:00"},
-            workload_id=2,
-            focusos_confidence=0.40,
-            models=models,
-            calibrator=cal,
-            persist_alert=False,
-        )
-        self.assertEqual(cal.sample_count(2), before_cnt)
-
-        mem_idx = ML_FEATURES.index("memory_percent")
-        _, eff_scale = cal.effective_center_and_scale(2, models[2]["scaler"])
-        self.assertLess(eff_scale[mem_idx], models[2]["scaler"].scale_[mem_idx])
-
-        # DVFS idle cooldown (-850 MHz with 0 thermal throttling and low CPU) produces 0 alerts
-        guard = evaluate_kernel_guardrails({
-            "cpu_usage_percent": 4.0,
-            "cpu_frequency_deviation": -850.0,
-            "thermal_throttling_events": 0.0,
-        })
-        self.assertFalse(guard["triggered"])
-
-        # flag_anomaly with max_ticks=None retains 0 tick dicts and honors stop_event
-        ev = threading.Event()
-        ev.set()
-        res_unbounded = flag_anomaly(get_workload_id=lambda: (0, 0.9), stop_event=ev, max_ticks=None, poll_interval=0.0)
-        self.assertEqual(res_unbounded, [])
 
     def test_06_layer1_concurrent_thread_safety_and_blackbox_rust_1e6_parity(self):
         """BlackBox Rust analyze_window_numpy matches pure-Python NumPy within 1e-6 across all 8 event types."""

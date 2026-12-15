@@ -561,7 +561,7 @@ def _cached_os_doctor_anomaly_score(
 
 
 def get_os_doctor_anomaly_score():
-    """Calculates genuine Isolation Forest anomaly score (0-100) and warmup/baseline status."""
+    """Calculates OS Doctor anomaly score (0-100) and warmup/baseline status."""
     return dict(
         _cached_os_doctor_anomaly_score(
             _resolve_alerts_db_path(),

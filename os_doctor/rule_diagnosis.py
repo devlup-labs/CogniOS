@@ -21,8 +21,7 @@ import os
 import numpy as np
 
 import config
-from config import WORKLOADS
-from os_doctor.featuring import ML_FEATURES, load_scaler
+from os_doctor.featuring import ML_FEATURES
 
 # ---------------------------------------------------------------------------
 # Feature metadata: category and human-readable label
@@ -168,73 +167,7 @@ CATEGORY_TEMPLATES: dict[str, dict] = {
 }
 
 # ---------------------------------------------------------------------------
-# Baseline loader — extracts center_ and scale_ from each workload scaler
-# ---------------------------------------------------------------------------
-
-def load_all_baselines(workloads_cfg: dict | None = None) -> dict[int, dict]:
-    """
-    Load the JSON RobustScaler baseline (`scaler_*.json`) for each trained workload
-    without `joblib.load` and extract:
-      - center    : median of each feature in raw units (the 'normal' vector)
-      - scale     : IQR of each feature in raw units   (the normalization divisor)
-      - threshold : Isolation Forest decision threshold persisted in scaler JSON
-
-    Returns a dict keyed by workload_id:
-    {
-        0: {"name": "idle",     "center": {...}, "scale": {...}, "threshold": float},
-        1: {"name": "browsing", ...},
-        ...
-    }
-    Missing workloads are silently skipped.
-    """
-    wl_table = workloads_cfg if workloads_cfg is not None else WORKLOADS
-    host_table = getattr(config, "HOST_WORKLOADS", None) if workloads_cfg is None else None
-    baselines: dict[int, dict] = {}
-    for wid, cfg in wl_table.items():
-        scaler_path = cfg["scaler_path"]
-        host_entry = host_table.get(wid) if isinstance(host_table, dict) else None
-        if (
-            host_entry
-            and os.path.exists(host_entry["model_path"])
-            and os.path.exists(host_entry["scaler_path"])
-        ):
-            try:
-                from os_doctor.i_forest_predict import verify_forest_manifest_entry
-
-                verify_forest_manifest_entry(
-                    host_entry["model_path"],
-                    int(wid),
-                    str(host_entry.get("name", cfg["name"])),
-                )
-                scaler_path = host_entry["scaler_path"]
-            except Exception:
-                scaler_path = cfg["scaler_path"]
-
-        if not os.path.exists(scaler_path):
-            scaler_path = cfg["scaler_path"]
-        if not os.path.exists(scaler_path):
-            continue
-
-        try:
-            scaler = load_scaler(scaler_path)
-            feat_names = [str(f) for f in getattr(scaler, "feature_names_in_", ML_FEATURES)]
-            center = dict(zip(feat_names, scaler.center_.tolist()))
-            scale = dict(zip(feat_names, scaler.scale_.tolist()))
-            threshold = float(getattr(scaler, "threshold_", 0.0))
-
-            baselines[wid] = {
-                "name":      cfg["name"],
-                "center":    center,
-                "scale":     scale,
-                "threshold": threshold,
-            }
-        except Exception as exc:
-            print(f"[diagnosis] Could not load workload {cfg['name']}: {exc}")
-
-    return baselines
-
-# ---------------------------------------------------------------------------
-# Deviation computation
+# Deviation scoring and baseline selection
 # ---------------------------------------------------------------------------
 
 def compute_deviations(raw: dict, baseline: dict) -> list[dict]:
@@ -283,6 +216,8 @@ def compute_deviations(raw: dict, baseline: dict) -> list[dict]:
     results.sort(key=lambda x: x["deviation"], reverse=True)
     return results
 
+
+# ---------------------------------------------------------------------------
 
 def select_best_baseline(
     raw: dict,

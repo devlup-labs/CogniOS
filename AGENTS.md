@@ -9,6 +9,6 @@
    - Prioritize `impact=HIGH` and `P1`/`P2` (`MEDIUM`/`HIGH`) items first.
    - When reviewing Stitch PRs (`google-labs-stitch[bot]`): if something is unclear, comment on the PR posing as `@NikhByte` in natural language so the bot updates it; if issues are minor, fix them directly; **always explain changes to the user before merging a PR and ping immediately**.
 3. **Architecture & Test Invariants:**
-   - Extend the existing PyO3 crate `rust/focusos_kernel` (do not create duplicate crates), keeping `cargo build`/`cargo test` at `0` warnings and maintaining `1e-6` pure-Python fallback parity via `focusos.kernel.force_python_fallback()`.
+   - Extend the existing PyO3 crate `rust/focusos_kernel` (do not create duplicate crates), keeping `cargo build`/`cargo test` at `0` warnings. The Rust kernel is the only implementation of its functions; do not add pure-Python twins.
    - Preserve `tests/test_code_health.py` invariants: zero SQLite connections, network requests, or `sklearn.fit()` calls at module import time in non-test `.py` files, and keep all non-test `.py` modules reachable from `ENTRYPOINTS`.
    - Never report test/benchmark results unless re-run after your final edit (`cargo test`, `maturin develop --release`, `pytest -q`, `python -m unittest discover -s tests -q`, and `overhead.py`).

@@ -29,12 +29,11 @@ from config import (
     ANOMALY_CHECK_INTERVAL_SEC,
     TELEMETRY_PRUNE_INTERVAL_SEC,
     TELEMETRY_RETENTION_SEC,
-    WORKLOADS,
 )
 import db
 from focusos.kernel import force_python_fallback
 from focusos.rules import process_vocab
-from os_doctor import alerts_db, featuring, i_forest_predict, llm_layer
+from os_doctor import alerts_db, featuring, llm_layer
 from os_doctor.featuring import (
     ML_FEATURES,
     _has_bounded_offset_row,
@@ -44,9 +43,7 @@ from os_doctor.featuring import (
     extract_and_engineer_sys,
     get_cached_os_doctor_connection,
     get_inference_payload_predict,
-    get_inference_payload_train,
 )
-from os_doctor.os_doctor_db import generate_linux_workload_dataframe
 from utils.helpers import format_utc_iso
 
 
@@ -281,42 +278,6 @@ class TestOSDoctorFeaturingAndParity(unittest.TestCase):
         close_cached_os_doctor_connections()
 
 
-    def test_06_isolation_forest_vectorized_scoring_parity_and_single_pass_guardrail(self):
-        eval_src = inspect.getsource(i_forest_predict.evaluate_anomaly_tick)
-        self.assertIn("model.decision_function(scaled_array)", eval_src)
-        self.assertNotIn("model.predict(", eval_src)
-
-        loaded_models = i_forest_predict.load_available_models()
-        for wid, cfg in WORKLOADS.items():
-            with force_python_fallback():
-                py_ref_model = i_forest_predict.JsonIsolationForest.from_json_file(cfg["model_path"])
-            scaler = loaded_models[wid]["scaler"]
-            fast_model = loaded_models[wid]["model"]
-
-            df, _ = generate_linux_workload_dataframe(wid, n_rows=256, seed=300 + wid)
-            X_scaled = scaler.transform(df[ML_FEATURES].to_numpy(dtype=np.float64))
-
-            ref_scores = np.array([float(py_ref_model.decision_function(X_scaled[i : i + 1])[0]) for i in range(64)])
-            fast_scores = np.array([float(fast_model.decision_function(X_scaled[i : i + 1])[0]) for i in range(64)])
-
-            self.assertTrue(np.allclose(fast_scores, ref_scores, atol=1e-6, rtol=0.0))
-            np.testing.assert_array_equal(fast_scores < 0.0, ref_scores < 0.0)
-
-        from os_doctor.i_forest_train import fit_and_export_from_dataframe
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            tmp_m = os.path.join(tmpdir, "iso_forest_idle.json")
-            tmp_s = os.path.join(tmpdir, "scaler_idle.json")
-            df_idle, _ = generate_linux_workload_dataframe(0, n_rows=256, seed=901)
-            raw_sk, fitted_scaler = fit_and_export_from_dataframe(0, df_idle, model_path=tmp_m, scaler_path=tmp_s)
-            json_models = i_forest_predict.load_available_models(
-                workloads_cfg={0: {"name": "idle", "table": "os_doctor_train_i", "model_path": tmp_m, "scaler_path": tmp_s}}
-            )
-            X_s = fitted_scaler.transform(df_idle[ML_FEATURES].to_numpy(dtype=np.float64))
-            sk_scores = raw_sk.decision_function(X_s[:64])
-            rust_scores = np.array([float(json_models[0]["model"].decision_function(X_s[i : i + 1])[0]) for i in range(64)])
-            self.assertTrue(np.allclose(rust_scores, sk_scores, atol=1e-6, rtol=0.0))
-            np.testing.assert_array_equal(rust_scores < 0.0, sk_scores < 0.0)
 
 
 class TestFocusOSVectorizationAndParity(unittest.TestCase):

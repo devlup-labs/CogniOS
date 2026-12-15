@@ -61,7 +61,7 @@ def _render_fragment():
                     <span style="color:#00f5c4;"><i class="fa-solid fa-stethoscope"></i></span> OS Doctor AI Diagnostics
                 </h1>
                 <p class="cognios-header-sub">
-                    ISOLATION FOREST ANOMALY SENTINEL // OLLAMA & GROQ REASONING ENGINE
+                    OS DOCTOR ANOMALY SENTINEL // OLLAMA & GROQ REASONING ENGINE
                 </p>
             </div>
             <div class="cognios-header-badges">
