@@ -139,44 +139,16 @@ class TestOSDoctorLLMLayerAndDefaults(unittest.TestCase):
         self.assertEqual(top_ram["name"], "node_leak")
         self.assertEqual(top_ram["kind"], "ram")
 
-    def test_04_all_24_ml_features_explicitly_mapped_and_prioritized(self):
-        """All 24 ML_FEATURES map deterministically and non-CPU/non-memory system stalls take priority over resident processes."""
-        self.assertEqual(len(ML_FEATURES), 24)
-        self.assertEqual(set(llm_layer.ISSUE_LABELS_BY_FEATURE.keys()), set(ML_FEATURES))
-
-        for feat in ML_FEATURES:
-            label = llm_layer.determine_issue_label(None, [(feat, 42.0, 4.5)])
-            self.assertTrue(label and label != "Unclassified anomaly", f"Feature {feat} returned {label!r}")
-
-        # Specifically guard previously misclassified features
-        iowait_label = llm_layer.determine_issue_label(None, [("cpu_iowait_time", 38.0, 5.2)])
-        self.assertIn("I/O", iowait_label)
-        self.assertNotEqual(iowait_label, "High CPU utilization")
-
-        freq_label = llm_layer.determine_issue_label(None, [("cpu_frequency_deviation", -850.0, -4.8)])
-        self.assertIn("Thermal", freq_label)
-        self.assertNotEqual(freq_label, "High CPU utilization")
-
-        # Disk I/O, scheduler, leak, thermal, and network metrics must not be masked by a resident RAM/CPU process
-        resident_ram_proc = {"kind": "ram", "name": "chrome", "metric_value": 1500.0}
-        resident_cpu_proc = {"kind": "cpu", "name": "cargo", "metric_value": 75.0}
-        for stall_feat, expected_substr in (
-            ("uninterruptible_d_state_count", "I/O"),
-            ("io_psi_full_avg10", "I/O"),
-            ("involuntary_context_switch_rate", "Scheduler"),
-            ("open_fds_gradient", "leak"),
-            ("thermal_throttling_events", "Thermal"),
-            ("tcp_retrans_rate", "Network"),
-        ):
-            lbl_ram = llm_layer.determine_issue_label(resident_ram_proc, [(stall_feat, 25.0, 5.0)])
-            lbl_cpu = llm_layer.determine_issue_label(resident_cpu_proc, [(stall_feat, 25.0, 5.0)])
-            self.assertIn(expected_substr.lower(), lbl_ram.lower())
-            self.assertEqual(lbl_ram, lbl_cpu)
-
-        # Empty metrics fall back to top_process, and completely empty inputs return Unclassified anomaly
-        self.assertEqual(llm_layer.determine_issue_label(resident_cpu_proc, []), "High CPU utilization")
-        self.assertEqual(llm_layer.determine_issue_label(resident_ram_proc, []), "High memory utilization")
-        self.assertEqual(llm_layer.determine_issue_label(None, []), "Unclassified anomaly")
+    def test_04_explain_titles_and_culprits(self):
+        from os_doctor.explain import EXPLANATIONS, explain
+        for (feat, direction), (title, cause, action) in EXPLANATIONS.items():
+            self.assertTrue(title and cause and action, (feat, direction))
+        slow = EXPLANATIONS[("cpu_frequency_deviation", "low")][0]
+        self.assertIn("slow", slow.lower())
+        meta = {"cpu_1_name": "cargo", "cpu_1_pid": 5, "ram_1_name": "chrome", "ram_1_pid": 6}
+        out = explain({"raw": {}, "scaled": {"io_psi_full_avg10": 9.0}, "culprit": {"name": "dd", "pid": 7}}, meta)
+        self.assertIn("I/O", out["issue"])
+        self.assertIn("dd", str(out))
 
     def test_05_groq_model_defaults_and_legacy_override_fallback(self):
         """GROQ_MODEL defaults to llama-3.3-70b-versatile across config, .env.example, dashboard/app.py, and legacy overrides."""

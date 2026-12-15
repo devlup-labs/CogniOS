@@ -23,6 +23,7 @@ ENTRYPOINTS = (
 
 DELETED_FILES = (
     "os_doctor/i_forest_predict.py",
+    "os_doctor/rule_diagnosis.py",
     "os_doctor/i_forest_train.py",
     "os_doctor/os_doctor_db.py",
     "dashboard/desktop.py",
@@ -134,7 +135,7 @@ class TestCodeHealth(unittest.TestCase):
         )
 
         import db
-        from os_doctor import featuring, llm_layer, rule_diagnosis
+        from os_doctor import featuring, llm_layer
 
         self.assertFalse(hasattr(db, "init_db"), "Dead db.init_db helper must be removed.")
         self.assertFalse(
@@ -146,16 +147,6 @@ class TestCodeHealth(unittest.TestCase):
             "os_doctor.featuring must expose shared _has_warmed_up_session helper.",
         )
 
-        for forbidden_fn in (
-            "init_diagnoses_table",
-            "write_diagnosis",
-            "fetch_undiagnosed_alerts",
-            "run_diagnosis_daemon",
-        ):
-            self.assertFalse(
-                hasattr(rule_diagnosis, forbidden_fn),
-                f"os_doctor.rule_diagnosis must not define conflicting DB writer '{forbidden_fn}'.",
-            )
         self.assertTrue(hasattr(llm_layer, "init_diagnoses_table"))
         self.assertTrue(hasattr(llm_layer, "write_diagnosis"))
 
@@ -203,7 +194,7 @@ class TestCodeHealth(unittest.TestCase):
             [],
             f"Found unreachable non-test Python modules from the 6 entrypoints: {unreachable}",
         )
-        self.assertIn("os_doctor/rule_diagnosis.py", visited)
+        self.assertIn("os_doctor/explain.py", visited)
         self.assertIn("overhead.py", visited)
 
     def test_03_import_safety_zero_sqlite_connections_and_zero_model_fits(self):
@@ -279,9 +270,9 @@ print(json.dumps({"sqlite_calls": sqlite_calls, "fit_calls": fit_calls, "importe
         )
         self.assertEqual(payload["imported"], len(module_names))
 
-    def test_04_llm_fallback_calls_rule_diagnosis_with_dashboard_schema_parity(self):
+    def test_04_llm_fallback_calls_explain_with_dashboard_schema_parity(self):
         from dashboard import data_provider
-        from os_doctor import alerts_db, llm_layer, rule_diagnosis
+        from os_doctor import alerts_db, llm_layer
         from os_doctor.featuring import ML_FEATURES
 
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -338,8 +329,8 @@ print(json.dumps({"sqlite_calls": sqlite_calls, "fit_calls": fit_calls, "importe
                     mock.patch.object(llm_layer, "call_llm", return_value=None) as mock_llm,
                     mock.patch.object(
                         llm_layer,
-                        "rule_diagnose",
-                        wraps=rule_diagnosis.diagnose,
+                        "explain",
+                        wraps=llm_layer.explain,
                     ) as spy_rule_diag,
                     mock.patch.object(llm_layer, "notify_critical"),
                 ):

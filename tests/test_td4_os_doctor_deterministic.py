@@ -41,7 +41,7 @@ class TestDeterministicFirstDiagnosis(unittest.TestCase):
         written = {}
 
         with (
-            patch.object(llm_layer, "_build_rule_fallback_diagnosis", return_value=deterministic) as rules,
+            patch.object(llm_layer, "explain", return_value=deterministic) as rules,
             patch.object(llm_layer, "call_llm", return_value=polished) as model,
             patch.object(llm_layer, "write_diagnosis", side_effect=lambda _c, _a, d: written.update(d)),
         ):
@@ -51,8 +51,6 @@ class TestDeterministicFirstDiagnosis(unittest.TestCase):
         model.assert_called_once()
         self.assertIn("Deterministic cause.", model.call_args.args[0])
         self.assertEqual(written["issue"], "Deterministic issue")
-        self.assertEqual(written["confidence"], 87.0)
-        self.assertEqual(written["severity"], "High")
         self.assertEqual(written["cause"], "Clearer deterministic cause.")
         self.assertEqual(written["suggested_action"], "Clearer deterministic action.")
 
@@ -66,7 +64,7 @@ class TestDeterministicFirstDiagnosis(unittest.TestCase):
         written = {}
 
         with (
-            patch.object(llm_layer, "_build_rule_fallback_diagnosis", return_value=deterministic),
+            patch.object(llm_layer, "explain", return_value=deterministic),
             patch.object(llm_layer, "call_llm", return_value="```json\nnot valid\n```") as model,
             patch.object(llm_layer, "write_diagnosis", side_effect=lambda _c, _a, d: written.update(d)),
         ):
@@ -76,7 +74,6 @@ class TestDeterministicFirstDiagnosis(unittest.TestCase):
         self.assertEqual(written["issue"], deterministic["issue"])
         self.assertEqual(written["cause"], deterministic["cause"])
         self.assertEqual(written["suggested_action"], deterministic["suggested_action"])
-        self.assertEqual(written["confidence"], deterministic["confidence"])
 
     def test_call_llm_delegates_provider_work_to_shared_client(self):
         fake_config = object()

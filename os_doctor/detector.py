@@ -24,6 +24,8 @@ import numpy as np
 
 import config
 from os_doctor.alerts_db import write_to_alerts_table
+from os_doctor.culprit import sample_top_io_process
+from os_doctor.explain import FEATURE_DOMAIN, primary_trigger
 from os_doctor.featuring import (
     CONTINUOUS_LINUX_FEATURES,
     ML_FEATURES,
@@ -191,6 +193,8 @@ class Detector:
             high = {
                 name for name in LEARNED_FEATURES
                 if math.isfinite(z[_FEATURE_INDEX[name]]) and abs(z[_FEATURE_INDEX[name]]) >= self.z_threshold
+                # A CPU running faster than usual (turbo) is never a problem.
+                and not (name == "cpu_frequency_deviation" and z[_FEATURE_INDEX[name]] > 0)
             }
             for name in list(self._streak):
                 if name not in high:
@@ -260,6 +264,8 @@ def flag_anomaly(
             if vec is not None and marker != last_marker:
                 last_marker = marker
                 alert = det.check(vec)
+                if alert is not None:
+                    _attach_io_culprit(alert)
                 if alert is not None and alert_writer is not None:
                     alert_writer(alert, metadata)
                 if max_ticks is not None:
@@ -280,6 +286,18 @@ def flag_anomaly(
     if path:
         _safe_save(det.baseline, path)
     return results
+
+
+def _attach_io_culprit(alert: dict) -> None:
+    """For disk-related alerts, name the process that is doing the I/O right now."""
+    trigger = primary_trigger(alert)
+    if trigger and FEATURE_DOMAIN.get(trigger[0]) == "io":
+        try:
+            culprit = sample_top_io_process(window_sec=1.0)
+        except OSError:
+            culprit = None
+        if culprit:
+            alert["culprit"] = culprit
 
 
 def _safe_save(baseline: HostBaseline, path: str) -> None:

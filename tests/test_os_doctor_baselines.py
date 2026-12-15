@@ -16,7 +16,7 @@ import sklearn
 
 import config
 import db
-from os_doctor import alerts_db, llm_layer, rule_diagnosis
+from os_doctor import alerts_db, llm_layer, explain as explain_mod
 from os_doctor.featuring import (
     CONTINUOUS_LINUX_FEATURES,
     ML_FEATURES,
@@ -137,21 +137,9 @@ class TestOSDoctorBaselines(unittest.TestCase):
         self.assertFalse(hasattr(config, "SCALER_PATH"))
 
         macos_terms = ("Activity Monitor", "Time Machine", "Spotlight", "Disk Utility", "iStatMenus")
-        for cat, tmpl in rule_diagnosis.CATEGORY_TEMPLATES.items():
-            joined = " ".join(tmpl["recommendations_fmt"])
+        for key, (title, cause, action) in explain_mod.EXPLANATIONS.items():
             for term in macos_terms:
-                self.assertNotIn(term, joined, f"macOS term '{term}' still present in {cat} recommendations")
-
-        diag = rule_diagnosis.diagnose(
-            raw={"cpu_usage_percent": 96.0, "nr_running_per_core": 6.0},
-            baseline={"name": "host", "center": {}, "scale": {}, "threshold": 0.0},
-            metadata={"cpu_1_name": "shader_compile", "cpu_1_pid": 999, "cpu_1_cpu_peak": 95.0},
-            workload_name="gaming",
-            focusos_confidence=90.0,
-        )
-        self.assertTrue(any("htop" in r or "ps " in r for r in diag["recommendations"]))
-
-
+                self.assertNotIn(term, f"{title} {cause} {action}", f"macOS term in {key}")
 
     def test_09_alerts_db_downstream_contract_llm_layer_and_dashboard(self):
         """Alerts from the detector process cleanly in llm_layer and dashboard."""

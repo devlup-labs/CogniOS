@@ -9,10 +9,7 @@ from typing import Any, Dict, Optional
 
 from os_doctor.alerts_db import create_connection, ensure_wal_mode, init_alerts_db
 from os_doctor.featuring import ML_FEATURES
-from os_doctor.rule_diagnosis import (
-    diagnose as rule_diagnose,
-    select_best_baseline,
-)
+from os_doctor.explain import explain
 import config
 from config import ALERTS_DB_PATH, ALERTS_TABLE_NAME
 from utils.llm_client import LLMConfig, generate_text
@@ -197,96 +194,6 @@ def get_top_system_metrics(raw_row: dict, scaled_row: dict, top_n: int = TOP_N_M
 # Deterministic severity / confidence (unchanged — not left to the LLM)
 # ---------------------------------------------------------------------------
 
-ISSUE_LABELS_BY_FEATURE: Dict[str, str] = {
-    # A. Scheduler / CPU contention
-    "nr_running_per_core": "Scheduler congestion (run queue saturation)",
-    "involuntary_context_switch_rate": "Scheduler congestion (context switch storm)",
-    "uninterruptible_d_state_count": "Disk I/O stall (blocked D-state tasks)",
-    # B. CPU
-    "cpu_usage_percent": "High CPU utilization",
-    "cpu_usage_percent_gradient": "CPU usage spike",
-    "cpu_iowait_time": "High disk I/O (CPU I/O wait)",
-    "cpu_psi_some_avg10": "CPU pressure stall",
-    # C. Memory
-    "memory_percent": "High memory utilization",
-    "memory_percent_gradient": "Memory usage spike",
-    "memory_psi_full_avg10": "Memory pressure stall",
-    "direct_reclaim_rate": "Memory pressure (direct page reclaim)",
-    "major_page_fault_rate": "Memory pressure (major page faults)",
-    "swap_out_rate": "Memory pressure (high swap usage)",
-    # D. Storage / I/O
-    "disk_read_mb_s": "High disk read I/O",
-    "disk_write_mb_s": "High disk write I/O",
-    "io_latency": "High disk I/O latency",
-    "io_psi_some_avg10": "Disk I/O pressure stall",
-    "io_psi_full_avg10": "Severe disk I/O pressure stall",
-    # E. Resource leaks
-    "open_fds_gradient": "Resource leak (open file descriptors)",
-    "thread_count_gradient": "Resource leak (rapid thread growth)",
-    "zombie_process_count": "Resource leak (zombie process accumulation)",
-    # F. Hardware / thermal
-    "cpu_frequency_deviation": "Thermal throttling (CPU frequency drop)",
-    "thermal_throttling_events": "Thermal throttling",
-    # G. Network
-    "tcp_retrans_rate": "Network anomaly (TCP retransmissions)",
-}
-
-# Non-CPU/non-memory domains (disk I/O, scheduler, leak, thermal, network)
-# take precedence over resident CPU/RAM processes so system-level stalls are never masked.
-PRIORITY_METRIC_FEATURES = frozenset({
-    "nr_running_per_core",
-    "involuntary_context_switch_rate",
-    "uninterruptible_d_state_count",
-    "cpu_iowait_time",
-    "disk_read_mb_s",
-    "disk_write_mb_s",
-    "io_latency",
-    "io_psi_some_avg10",
-    "io_psi_full_avg10",
-    "open_fds_gradient",
-    "thread_count_gradient",
-    "zombie_process_count",
-    "cpu_frequency_deviation",
-    "thermal_throttling_events",
-    "tcp_retrans_rate",
-})
-
-
-def determine_issue_label(top_process: Optional[dict], top_metrics: list) -> str:
-    """
-    Deterministic human-readable label for all 24 ML_FEATURES.
-    Prioritizes the top deviating metric when it signals disk I/O, scheduler,
-    resource leak, thermal, or network anomalies (or strong baseline deviation),
-    falling back to the top active CPU/RAM process when appropriate.
-    """
-    if top_metrics:
-        top_entry = top_metrics[0]
-        worst_name = top_entry[0] if isinstance(top_entry, (tuple, list)) and top_entry else str(top_entry)
-        try:
-            worst_dev = abs(float(top_entry[2])) if isinstance(top_entry, (tuple, list)) and len(top_entry) >= 3 else float("inf")
-        except (TypeError, ValueError):
-            worst_dev = float("inf")
-
-        if worst_name in PRIORITY_METRIC_FEATURES:
-            return ISSUE_LABELS_BY_FEATURE[worst_name]
-
-        if worst_name in ISSUE_LABELS_BY_FEATURE and (top_process is None or worst_dev >= 1.0):
-            return ISSUE_LABELS_BY_FEATURE[worst_name]
-
-    if top_process and top_process.get("kind") == "cpu":
-        return "High CPU utilization"
-    if top_process and top_process.get("kind") == "ram":
-        return "High memory utilization"
-
-    if top_metrics:
-        top_entry = top_metrics[0]
-        worst_name = top_entry[0] if isinstance(top_entry, (tuple, list)) and top_entry else str(top_entry)
-        if worst_name in ISSUE_LABELS_BY_FEATURE:
-            return ISSUE_LABELS_BY_FEATURE[worst_name]
-
-    return "Unclassified anomaly"
-
-
 def compute_severity_and_confidence(anomaly_score: Optional[float], top_process: Optional[dict]) -> tuple:
     """
     Rule-based on purpose: thresholds should fire the same way every time,
@@ -455,78 +362,6 @@ def call_gemma(user_prompt: str, retries: int = 2) -> Optional[str]:
     return call_llm(user_prompt, retries=retries)
 
 
-def _get_rule_baselines() -> Dict[int, dict]:
-    """No per-workload baselines exist any more; diagnosis falls back to the generic rules."""
-    return {}
-
-
-def _build_rule_fallback_diagnosis(
-    raw_row: dict,
-    metadata_row: dict,
-    data_payload: dict,
-    *,
-    fallback_issue: str,
-    fallback_confidence: float,
-) -> dict:
-    """Populate issue, cause, suggested_action, and confidence via rule_diagnosis.diagnose."""
-    baselines = _get_rule_baselines()
-    wid = data_payload.get("workload_id")
-    workload_name = str(data_payload.get("workload_name") or "unknown")
-
-    if wid in baselines:
-        baseline = baselines[wid]
-        workload_name = baseline.get("name", workload_name)
-    elif baselines:
-        _, baseline, _ = select_best_baseline(raw_row, baselines)
-        workload_name = baseline.get("name", workload_name)
-    else:
-        baseline = {"name": workload_name, "center": {}, "scale": {}, "threshold": 0.0}
-
-    raw_fc = data_payload.get("focusos_confidence")
-    if raw_fc is None:
-        focusos_conf = 80.0
-    else:
-        try:
-            fc_val = float(raw_fc)
-            focusos_conf = fc_val * 100.0 if 0.0 < fc_val <= 1.0 else fc_val
-        except (TypeError, ValueError):
-            focusos_conf = 80.0
-
-    merged_metadata = {**raw_row, **metadata_row}
-    rule_diag = rule_diagnose(
-        raw=raw_row,
-        baseline=baseline,
-        metadata=merged_metadata,
-        workload_name=workload_name,
-        focusos_confidence=focusos_conf,
-    )
-
-    root_cause = str(rule_diag.get("root_cause") or "").strip()
-    explanation = str(rule_diag.get("explanation") or "").strip()
-    recommendations = rule_diag.get("recommendations") or []
-
-    issue_label = root_cause.split(" — ")[0].strip() if root_cause else fallback_issue
-    cause_parts = [part for part in (root_cause, explanation) if part]
-    cause_text = ". ".join(
-        p[:-1] if p.endswith(".") else p for p in cause_parts
-    )
-    if cause_text and not cause_text.endswith("."):
-        cause_text += "."
-
-    conf_obj = rule_diag.get("confidence")
-    if isinstance(conf_obj, dict) and conf_obj.get("combined") is not None:
-        rule_confidence = float(conf_obj["combined"])
-    else:
-        rule_confidence = float(fallback_confidence)
-
-    return {
-        "issue": issue_label or fallback_issue,
-        "cause": cause_text or fallback_issue,
-        "suggested_action": " ".join(str(r) for r in recommendations if r),
-        "confidence": rule_confidence,
-    }
-
-
 def parse_llm_response(raw_text: Optional[str]) -> dict:
     if not raw_text or not raw_text.strip():
         return {"cause": "", "suggested_action": ""}
@@ -664,19 +499,11 @@ def process_alert(conn, alert_id, metadata_json, data_json):
     top_metrics = get_top_system_metrics(raw_row, scaled_row)
 
     severity, confidence = compute_severity_and_confidence(anomaly_score, top_process)
-    issue = determine_issue_label(top_process, top_metrics)
 
     # Diagnosis is always complete offline. The optional model is only allowed
     # to improve the wording of these deterministic cause/action fields.
-    deterministic = _build_rule_fallback_diagnosis(
-        raw_row,
-        metadata_row,
-        data_payload,
-        fallback_issue=issue,
-        fallback_confidence=confidence,
-    )
+    deterministic = explain(data_payload, metadata_row)
     issue = deterministic["issue"]
-    confidence = deterministic["confidence"]
     explanation_fields = {
         "cause": deterministic["cause"],
         "suggested_action": deterministic["suggested_action"],
