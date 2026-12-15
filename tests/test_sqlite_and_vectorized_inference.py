@@ -341,33 +341,32 @@ class TestDaemonShutdownAndOverheadBenchmark(unittest.TestCase):
     """Requirements 10, 11, 12 & Acceptance Criteria 4, 5 & Guardrail 4."""
 
     def test_10_flag_anomaly_default_interval_and_daemon_t4_shutdown_under_2s(self):
-        sig = inspect.signature(i_forest_predict.flag_anomaly)
-        self.assertEqual(sig.parameters["poll_interval"].default, ANOMALY_CHECK_INTERVAL_SEC)
-        self.assertEqual(ANOMALY_CHECK_INTERVAL_SEC, 120)
+        from os_doctor import detector
+
+        sig = inspect.signature(detector.flag_anomaly)
+        self.assertIsNone(sig.parameters["poll_interval"].default)
+        self.assertEqual(ANOMALY_CHECK_INTERVAL_SEC, 5)
 
         daemon_src = inspect.getsource(cognios_as_daemon.run_daemon)
         self.assertIn('"stop_event": stop_event', daemon_src)
         self.assertIn('"poll_interval":', daemon_src)
         self.assertIn("t4.join(timeout=2)", daemon_src)
 
-        # Spawn flag_anomaly in a real thread with poll_interval=120 and verify <2s stop_event exit
         stop_ev = threading.Event()
         with tempfile.TemporaryDirectory() as tmpdir:
-            empty_db = os.path.join(tmpdir, "empty.db")
-            db.create_connection(empty_db).close()
             t4 = threading.Thread(
-                target=i_forest_predict.flag_anomaly,
-                args=(lambda: (0, 0.9),),
+                target=detector.flag_anomaly,
                 kwargs={
                     "stop_event": stop_ev,
-                    "poll_interval": ANOMALY_CHECK_INTERVAL_SEC,
-                    "db_path": empty_db,
+                    "poll_interval": 120,
+                    "payload_provider": lambda: (None, None, None),
                     "alert_writer": None,
+                    "state_path": os.path.join(tmpdir, "baseline.json"),
                 },
                 daemon=True,
             )
             t4.start()
-            time.sleep(0.15)  # Allow t4 to enter stop_event.wait(timeout=120)
+            time.sleep(0.15)
             self.assertTrue(t4.is_alive())
 
             t_stop0 = time.perf_counter()

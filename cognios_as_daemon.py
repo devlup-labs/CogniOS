@@ -597,7 +597,7 @@ def run_daemon():
     signal.signal(signal.SIGTERM, _request_shutdown)
 
     # Import OS Doctor modules
-    from os_doctor.i_forest_predict import flag_anomaly
+    from os_doctor.detector import flag_anomaly
     from os_doctor.featuring import (
         get_inference_payload_from_frames,
         get_inference_payload_predict,
@@ -642,10 +642,9 @@ def run_daemon():
     )
     t4 = threading.Thread(
         target=flag_anomaly,
-        args=(_get_workload_for_doctor,),
         kwargs={
             "stop_event": stop_event,
-            "poll_interval": getattr(config, "ANOMALY_CHECK_INTERVAL_SEC", 120),
+            "poll_interval": getattr(config, "ANOMALY_CHECK_INTERVAL_SEC", 5),
             "payload_provider": _doctor_payload_provider,
         },
         daemon=True,

@@ -506,19 +506,6 @@ def get_extended_processes_list(limit: int = 20) -> list[dict]:
 # SECTION 3: OS DOCTOR AI ANOMALY DIAGNOSTICS (OS DOCTOR AI)
 # =====================================================================
 
-def _count_host_adapted_models() -> int:
-    host_table = getattr(config, "HOST_WORKLOADS", None) or {}
-    count = 0
-    for entry in host_table.values():
-        if (
-            isinstance(entry, dict)
-            and entry.get("model_path")
-            and entry.get("scaler_path")
-            and os.path.exists(entry["model_path"])
-            and os.path.exists(entry["scaler_path"])
-        ):
-            count += 1
-    return count
 
 
 @_ttl_cache(ttl=2.0)
@@ -527,7 +514,7 @@ def _cached_os_doctor_anomaly_score(
     telem_db_path: str,
     os_doctor_db_path: str,
 ) -> dict:
-    host_adapted_count = _count_host_adapted_models()
+    host_adapted_count = 0
     cal_info = _cached_os_doctor_calibration_status(os_doctor_db_path)
     min_sys_rows = int(getattr(config, "OS_DOCTOR_L1_WINDOW", 30))
     min_proc_rows = int(getattr(config, "OS_DOCTOR_L2_WINDOW", 6))
@@ -539,7 +526,6 @@ def _cached_os_doctor_anomaly_score(
     warming_up = (
         not has_alert
         and cal_info["calibrated_ticks"] == 0
-        and host_adapted_count == 0
         and (l1_rows < min_sys_rows or l2_rows < min_proc_rows)
     )
 
@@ -555,15 +541,13 @@ def _cached_os_doctor_anomaly_score(
     else:
         status = "NOMINAL"
 
-    if host_adapted_count > 0:
-        baseline_mode = "Host-Adapted"
-        model_label = f"MODEL: i-Forest (Host-Adapted {host_adapted_count}/4)"
-    elif warming_up:
-        baseline_mode = "Warming Up"
-        model_label = "MODEL: i-Forest (Warming Up)"
+    progress = cal_info.get("baseline") or {"percent": 0}
+    if progress["percent"] >= 100:
+        baseline_mode = "Learned"
+        model_label = "DETECTOR: PSI rules + learned baseline"
     else:
-        baseline_mode = "Shipped Baseline"
-        model_label = "MODEL: i-Forest (Shipped Baseline)"
+        baseline_mode = "Learning"
+        model_label = f"DETECTOR: PSI rules (learning your baseline: {progress['percent']}%)"
 
     return {
         "score": score,

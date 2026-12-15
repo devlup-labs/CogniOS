@@ -34,7 +34,12 @@ OS_DOCTOR_REFIT_COOLDOWN_SEC = 1800.0
 OS_DOCTOR_REFIT_MIN_NEW_ROWS = 64
 
 # Stateful multi-tick kernel guardrail persistence & DVFS thermal cooldown
-OS_DOCTOR_GUARDRAIL_PERSISTENCE_TICKS = 3
+OS_DOCTOR_GUARDRAIL_PERSISTENCE_TICKS = 3  # consecutive checks (15 s) before a rule alerts
+OS_DOCTOR_BASELINE_CAPACITY = 1440         # 2 h of 5 s samples
+OS_DOCTOR_BASELINE_MIN_SAMPLES = 720       # 1 h of learning before learned deviations can alert
+OS_DOCTOR_Z_THRESHOLD = 6.0
+OS_DOCTOR_Z_PERSISTENCE_CHECKS = 3
+OS_DOCTOR_BASELINE_PATH = os.path.join(BASE_DIR, "os_doctor", "baseline.json")
 OS_DOCTOR_GUARDRAIL_DVFS_THERMAL_COOLDOWN = 3
 
 # Workload-specific baselines.
@@ -127,7 +132,7 @@ BLACKBOX_TEMP_CRITICAL = 85.0 # critical temperature threshold
 BLACKBOX_SWAP_CRITICAL = 80.0 # critical swap usage threshold
 
 TRAINING_DATA_PATH = os.path.join(BASE_DIR, "blackbox", "training_vectors.jsonl")
-ANOMALY_CHECK_INTERVAL_SEC = 120  # Isolation Forest steady-state check cadence
+ANOMALY_CHECK_INTERVAL_SEC = 5    # OS Doctor check cadence (one baseline sample per check)
 ANOMALY_WARMUP_POLL_SEC = 10      # Faster poll cadence while OS Doctor is warming up
 OS_DOCTOR_L1_WINDOW = 30          # ~30s contiguous L1 rows required to leave cold start
 OS_DOCTOR_L2_WINDOW = 6           # ~30s contiguous L2 (5s) rows required to leave cold start

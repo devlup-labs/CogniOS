@@ -274,6 +274,12 @@ def fetch_os_doctor_calibration_status(os_doctor_db_path: str) -> dict:
         "workloads": {},
     }
     try:
+        from os_doctor.detector import read_baseline_progress
+        info["baseline"] = read_baseline_progress()
+        info["calibrated_ticks"] = info["baseline"]["samples"]
+    except Exception:
+        pass
+    try:
         if not os_doctor_db_path or not os.path.exists(os_doctor_db_path):
             return info
         info["exists"] = True
@@ -296,7 +302,7 @@ def fetch_os_doctor_calibration_status(os_doctor_db_path: str) -> dict:
                         "total_confirmed_ticks": t_int,
                     }
                 info["workloads"] = wl_map
-                info["calibrated_ticks"] = total_ticks
+                info["calibrated_ticks"] = max(info["calibrated_ticks"], total_ticks)
     except Exception:
         pass
     return info

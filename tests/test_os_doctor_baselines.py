@@ -694,25 +694,20 @@ class TestOSDoctorBaselines(unittest.TestCase):
                 warmup_info = dp.get_os_doctor_anomaly_score()
                 self.assertEqual(warmup_info["score"], 0)
                 self.assertEqual(warmup_info["status"], "WARMING UP")
-                self.assertEqual(warmup_info["model_label"], "MODEL: i-Forest (Warming Up)")
+                self.assertEqual(warmup_info["baseline_mode"], "Learning")
 
-                host_dir = os.path.join(tmpdir, "host_models")
-                os.makedirs(host_dir, exist_ok=True)
-                hm = os.path.join(host_dir, "iso_forest_idle.json")
-                hs = os.path.join(host_dir, "scaler_idle.json")
-                with open(hm, "wb") as f1, open(hs, "w", encoding="utf-8") as f2:
-                    f1.write(b"stub")
-                    f2.write("{}")
-                with patch.object(
-                    config,
-                    "HOST_WORKLOADS",
-                    {0: {"name": "idle", "table": "os_doctor_train_i", "model_path": hm, "scaler_path": hs}},
-                ):
+                from os_doctor import detector
+                baseline_file = os.path.join(tmpdir, "baseline.json")
+                with patch.object(config, "OS_DOCTOR_BASELINE_PATH", baseline_file):
+                    rng = np.random.default_rng(0)
+                    base = detector.HostBaseline(capacity=100, min_samples=10)
+                    for _ in range(10):
+                        base.add(rng.random(len(detector.ML_FEATURES)))
+                    base.save(baseline_file)
                     dp.clear_dashboard_caches()
-                    adapted_info = dp.get_os_doctor_anomaly_score()
-                    self.assertEqual(adapted_info["score"], 0)
-                    self.assertEqual(adapted_info["status"], "NOMINAL")
-                    self.assertEqual(adapted_info["model_label"], "MODEL: i-Forest (Host-Adapted 1/4)")
+                    learned_info = dp.get_os_doctor_anomaly_score()
+                    self.assertEqual(learned_info["status"], "NOMINAL")
+                    self.assertEqual(learned_info["baseline_mode"], "Learned")
             dp.clear_dashboard_caches()
 
     def test_14_os_doctor_30s_warmup_scores_without_2min_wait(self):
