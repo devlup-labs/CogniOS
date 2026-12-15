@@ -3,8 +3,6 @@
 import os
 import sys
 import signal
-import subprocess
-import psutil
 
 # Ensure workspace root is in sys.path
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -1423,40 +1421,19 @@ def main():
     with t2:
         st.markdown('<div class="emergency-btn-box">', unsafe_allow_html=True)
         if st.button("Emergency Stop", key="emergency_stop", width="stretch"):
-            # Rollback any modified process priorities before killing daemons
+            # Restore modified process priorities first, then stop only the CogniOS daemon.
             restored_count = 0
             try:
                 from focusos.process_state import restore_all
                 restored_count = restore_all()
-            except Exception:
-                pass
-
-            killed_count = 0
-            current_pid = os.getpid()
-            for proc in psutil.process_iter():
-                if proc.pid == current_pid:
-                    continue
-                try:
-                    cmd = " ".join(proc.cmdline())
-                    if any(target in cmd for target in ["cognios_as_daemon.py", "test.py", "i_forest_predict"]):
-                        proc.kill()  # Cross-platform kill (Windows, macOS, Linux)
-                        killed_count += 1
-                except Exception:
-                    pass
-
-            # OS-Aware CLI Fallback
-            try:
-                if os.name == "nt":  # Windows
-                    subprocess.run(["taskkill", "/F", "/FI", "COMMANDLINE eq *test.py*"], capture_output=True)
-                    subprocess.run(["taskkill", "/F", "/FI", "COMMANDLINE eq *cognios_as_daemon.py*"], capture_output=True)
-                else:  # macOS / Linux
-                    subprocess.run(["pkill", "-9", "-f", "test.py"], capture_output=True)
-                    subprocess.run(["pkill", "-9", "-f", "cognios_as_daemon.py"], capture_output=True)
-            except Exception:
-                pass
-
-            restore_msg = f" and restored {restored_count} process priorities" if restored_count > 0 else ""
-            st.success(f"🚨 EMERGENCY STOP ACTIVATED: Successfully terminated all active background telemetry & OS Doctor daemons{restore_msg}.")
+            except Exception as exc:
+                st.warning(f"Could not restore process priorities: {exc}")
+            stopped, stop_msg = dp.stop_daemon_process()
+            restore_msg = f" Restored {restored_count} process priorities." if restored_count > 0 else ""
+            if stopped:
+                st.success(f"Emergency stop: {stop_msg}{restore_msg}")
+            else:
+                st.error(f"Emergency stop: {stop_msg}{restore_msg}")
         st.markdown('</div>', unsafe_allow_html=True)
 
     # --- Main Page Routing ---

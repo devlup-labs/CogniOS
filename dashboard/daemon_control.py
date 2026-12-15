@@ -87,25 +87,80 @@ def start(base_dir: str, python_executable: str) -> tuple[bool, str]:
         return False, str(exc)
 
 
-def stop(base_dir: str) -> tuple[bool, str]:
-    killed = 0
+def _read_pid_file(pid_file: str) -> int | None:
+    try:
+        with open(pid_file, encoding="utf-8") as handle:
+            pid = json.load(handle).get("pid")
+        return int(pid) if pid else None
+    except (OSError, TypeError, ValueError):
+        return None
+
+
+def _is_daemon_pid(pid: int) -> bool:
+    """True only if the pid is a live python process running cognios_as_daemon.py."""
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as handle:
+            argv = [a.decode("utf-8", "replace") for a in handle.read().split(b"\0") if a]
+    except OSError:
+        return False
+    if not argv or "python" not in os.path.basename(argv[0]):
+        return False
+    return any(os.path.basename(a) == "cognios_as_daemon.py" for a in argv[1:])
+
+
+def _wait_gone(pid: int, timeout: float) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            if psutil.Process(pid).status() == psutil.STATUS_ZOMBIE:
+                return True
+        except psutil.NoSuchProcess:
+            return True
+        time.sleep(0.1)
+    return not psutil.pid_exists(pid)
+
+
+def stop(base_dir: str, timeout: float = 10.0) -> tuple[bool, str]:
+    """Stop only the CogniOS daemon, cleanly (SIGTERM first, SIGKILL after timeout).
+
+    Prefers the systemd user unit when it is active; otherwise uses the pid file
+    written by the daemon and verifies the pid really is the daemon.
+    """
+    try:
+        unit = subprocess.run(
+            ["systemctl", "--user", "is-active", "--quiet", "cognios.service"],
+            capture_output=True, timeout=5,
+        )
+        if unit.returncode == 0:
+            stopped = subprocess.run(
+                ["systemctl", "--user", "stop", "cognios.service"],
+                capture_output=True, text=True, timeout=timeout + 5,
+            )
+            if stopped.returncode == 0:
+                return True, "Stopped cognios.service."
+            return False, f"systemctl stop failed: {stopped.stderr.strip() or stopped.returncode}"
+    except (OSError, subprocess.SubprocessError):
+        pass
+
     pid_file = os.path.join(base_dir, ".cognios_daemon.pid")
-    if os.path.exists(pid_file):
+    pid = _read_pid_file(pid_file)
+    if pid is None:
+        return False, "No running CogniOS daemon found."
+    if not _is_daemon_pid(pid):
         try:
-            with open(pid_file, encoding="utf-8") as handle:
-                pid = json.load(handle).get("pid")
-            if pid and psutil.pid_exists(pid):
-                os.kill(pid, signal.SIGTERM)
-                killed += 1
             os.remove(pid_file)
-        except (OSError, TypeError, ValueError):
+        except OSError:
             pass
-    for process in psutil.process_iter(["name", "cmdline"]):
-        try:
-            command = " ".join(process.info.get("cmdline") or [])
-            if "cognios_as_daemon.py" in command or process.info.get("name") == "cognios-daemon":
-                process.terminate()
-                killed += 1
-        except (psutil.NoSuchProcess, psutil.AccessDenied):
-            pass
-    return True, f"Stopped {killed} daemon process(es)."
+        return False, "Stale pid file removed; no CogniOS daemon is running."
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except OSError as exc:
+        return False, f"Could not signal daemon (PID {pid}): {exc}"
+    if _wait_gone(pid, timeout):
+        return True, f"Daemon (PID {pid}) stopped cleanly."
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except OSError as exc:
+        return False, f"Daemon (PID {pid}) ignored SIGTERM and SIGKILL failed: {exc}"
+    _wait_gone(pid, 2.0)
+    return True, f"Daemon (PID {pid}) did not exit within {timeout:.0f}s and was force-killed."
