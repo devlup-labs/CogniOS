@@ -1,5 +1,4 @@
 import enum
-import glob
 import logging
 import psutil
 import threading
@@ -9,8 +8,7 @@ import sys
 import os
 #adding path to locate the utils
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import utils
-from utils.helpers import format_utc_iso, rate_mb_s
+from utils.helpers import format_utc_iso
 from collectors.system_cpu import sample_system_cpu
 from collectors.process_monitor import get_process_publisher
 from focusos.kernel import get_rust_kernel, require_rust_kernel
@@ -41,12 +39,6 @@ _EXCLUDE_SUBSTRINGS: tuple = (
 )
 
 
-def _is_excluded_process(name: str) -> bool:
-    """Return True if this process should be silently dropped from telemetry."""
-    n = (name or "").lower()
-    if n in _EXCLUDE_EXACT_NAMES:
-        return True
-    return any(sub in n for sub in _EXCLUDE_SUBSTRINGS)
 
 logger = logging.getLogger(__name__)
 

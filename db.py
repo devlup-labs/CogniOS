@@ -104,11 +104,6 @@ def _prune_layer2_records(
     conn.execute("DELETE FROM layer2_proc WHERE timestamp < ?", (cutoff,))
 
 
-def prune_layer2_records(conn: sqlite3.Connection, now: float | None = None) -> None:
-    """Explicitly run throttled retention pruning on layer2_proc and commit."""
-    _prune_layer2_records(conn, now=now)
-    conn.commit()
-
 
 def write_layer2(conn, top_cpu, top_mem):
     """Store one fixed-width Layer 2 snapshot, padding short process lists."""

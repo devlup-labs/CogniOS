@@ -5,7 +5,6 @@ load_dotenv()
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.path.join(BASE_DIR, "cognios_telemetry.db")
-SLIDING_WIND_N = 30
 AUTO_REFRESH = 2  # seconds between dashboard refreshes
 TELEMETRY_RETENTION_SEC = 86400  # 24-hour rolling retention for layer1_sys and layer2_proc
 TELEMETRY_PRUNE_INTERVAL_SEC = 60  # Run telemetry retention cleanup once every 60 seconds
@@ -17,7 +16,6 @@ TELEMETRY_PRUNE_INTERVAL_SEC = 60  # Run telemetry retention cleanup once every 
 # ./os_doctor.db (beside ./cognios_telemetry.db), while LLM alerts live at
 # os_doctor/alerts.db.
 OS_DOCTOR_DB_PATH = os.path.join(BASE_DIR, "os_doctor.db")
-OS_DOCTOR_TRAIN_TABLE = "os_doctor_train_v2"
 ALERTS_DB_PATH = os.path.join(BASE_DIR, "os_doctor", "alerts.db")
 ALERTS_TABLE_NAME = "alerts"
 OS_DOCTOR_MODELS_DIR = os.path.join(BASE_DIR, "os_doctor", "models")
@@ -129,8 +127,6 @@ BLACKBOX_TEMP_CRITICAL = 85.0 # critical temperature threshold
 BLACKBOX_SWAP_CRITICAL = 80.0 # critical swap usage threshold
 
 TRAINING_DATA_PATH = os.path.join(BASE_DIR, "blackbox", "training_vectors.jsonl")
-COLLECT_INTERVAL_SEC = 30
-ROWS_PER_VECTOR = 120  # ~2 min of telemetry per feature vector
 ANOMALY_CHECK_INTERVAL_SEC = 120  # Isolation Forest steady-state check cadence
 ANOMALY_WARMUP_POLL_SEC = 10      # Faster poll cadence while OS Doctor is warming up
 OS_DOCTOR_L1_WINDOW = 30          # ~30s contiguous L1 rows required to leave cold start

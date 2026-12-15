@@ -97,7 +97,7 @@ def _daemon_running():
     return False
 
 
-def main(ui_mode="browser"):
+def main():
     _ensure_environment()
 
     print("\n=======================================================")
@@ -179,4 +179,4 @@ if __name__ == "__main__":
     if args.profile_overhead:
         raise SystemExit(run_profile_overhead())
     else:
-        main(args.ui)
+        main()

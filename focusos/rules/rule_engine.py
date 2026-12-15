@@ -234,24 +234,3 @@ def evaluate(
         }
 
     return results
-
-
-if __name__ == "__main__":
-    sample_procs = [
-        {"pid": 101, "name": "gcc", "cpu_percent": 45.0, "memory_rss_mb": 200.0},
-        {"pid": 102, "name": "cc1plus", "cpu_percent": 30.0, "memory_rss_mb": 150.0},
-        {"pid": 103, "name": "chrome", "cpu_percent": 5.0, "memory_rss_mb": 800.0},
-    ]
-    sample_sys_1 = {"cpu_usage_percent": 85.0, "memory_used": 4000.0, "core_count": 1}
-    eval_res_1 = evaluate(sample_procs, sample_sys_1)
-    assert "COMPILATION" in eval_res_1
-    comp_1 = eval_res_1["COMPILATION"]
-    assert comp_1["process_count"] == 2
-    assert comp_1["cpu_attribution"] == round(75.0 / 85.0, 4)
-
-    sample_sys_16 = {"cpu_usage_percent": 85.0, "memory_used": 4000.0, "core_count": 16}
-    eval_res_16 = evaluate(sample_procs, sample_sys_16)
-    comp_16 = eval_res_16["COMPILATION"]
-    assert comp_16["cpu_attribution"] == round((75.0 / 16.0) / 85.0, 4)
-
-    print(f"[✔] rule_engine evaluation passed successfully. COMPILATION score: {comp_1['score']}")

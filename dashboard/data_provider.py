@@ -175,7 +175,6 @@ def clear_dashboard_caches() -> None:
     _fallback_layer1_cache["metrics"] = None
 
 
-clear_blackbox_caches = clear_dashboard_caches
 
 _LIVE_FRAGMENTS: dict[tuple[int, int], object] = {}
 
@@ -456,11 +455,6 @@ def get_telemetry_history(limit=60):
     """Retrieves history of CPU & RAM metrics from DB or live ring-buffer."""
     return _cached_telemetry_history(int(limit), _resolve_db_path())
 
-
-@_ttl_cache(ttl=1.0)
-def _cached_primed_processes() -> list[dict]:
-    """Samples all active processes once per 1s window via the primed ProcessMonitor singleton."""
-    return get_process_monitor().sample(top_n=None)
 
 
 def get_top_processes_list(limit=10):
@@ -812,26 +806,6 @@ def get_os_doctor_summary_stats():
 # =====================================================================
 # SECTION 4: FOCUSOS ENGINE & WORKLOAD ATTRIBUTION (FOCUSOS)
 # =====================================================================
-
-def get_focusos_detected_workload():
-    """Returns current deterministic workload state from rule engine telemetry."""
-    state = get_latest_focusos_state()
-    if state and state.get("workload"):
-        return {
-            "workload": state["workload"].upper(),
-            "state": state.get("state", "OBSERVING"),
-            "cpu_attribution": state.get("cpu_attribution", 0.0),
-            "ram_attribution": state.get("ram_attribution", 0.0),
-            "score": state.get("score", 0.0),
-        }
-
-    return {
-        "workload": "IDLE",
-        "state": "IDLE",
-        "cpu_attribution": 0.0,
-        "ram_attribution": 0.0,
-        "score": 0.0,
-    }
 
 
 def _get_throttled_fallback_layer1_metrics() -> dict:

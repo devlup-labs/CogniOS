@@ -267,8 +267,3 @@ class ReadOnlySqlitePool:
         for c in conns:
             _close_sqlite_quiet(c)
       
-def rate_per_second(current, previous, elapsed_time):
-    if previous is None or elapsed_time <= 0:
-        return None
-
-    return (current - previous) / elapsed_time

@@ -175,11 +175,6 @@ def write_telemetry(conn: sqlite3.Connection, metrics: dict) -> None:
         conn.commit()
 
 
-def prune_old_records(conn: sqlite3.Connection) -> None:
-    lock = _get_lock(conn)
-    with lock if lock else _noop_ctx():
-        _prune_old_records(conn)
-        conn.commit()
         
 _prune_times_lock = threading.Lock()
 _last_prune_times: dict[int, float] = {}

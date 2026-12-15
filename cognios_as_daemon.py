@@ -591,7 +591,7 @@ def run_daemon():
 
     stop_event = threading.Event()
 
-    def _request_shutdown(signum, frame):
+    def _request_shutdown(_signum, _frame):
         stop_event.set()
     signal.signal(signal.SIGINT, _request_shutdown)
     signal.signal(signal.SIGTERM, _request_shutdown)

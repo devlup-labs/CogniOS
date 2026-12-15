@@ -90,10 +90,3 @@ def get_policy(workload: str) -> dict:
         return POLICIES["UNKNOWN"]
     
     return POLICIES.get(workload.strip().upper(), POLICIES["UNKNOWN"])
-
-
-if __name__ == "__main__":
-    pol = get_policy("COMPILATION")
-    assert pol["target_bucket_nice"] == -10
-    assert get_policy("NON_EXISTENT")["workload"] == "UNKNOWN"
-    print(f"[✔] policy module tests passed successfully. Policy: {pol['description']}")

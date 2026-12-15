@@ -27,12 +27,6 @@ class WorkloadState:
     RESTORING = "RESTORING"
 
 
-def _normalize_wl(name: str | None) -> str:
-    cleaned = str(name or "IDLE").strip().upper().replace(" ", "_").replace("-", "_")
-    if cleaned == "COMPILING":
-        return "COMPILATION"
-    return cleaned
-
 
 class WorkloadStateManager:
     """Manages deterministic workload transitions while retaining ML as advisory telemetry."""
@@ -297,32 +291,3 @@ class WorkloadStateManager:
             "evidence": self.latest_metrics.get("evidence", []),
             "target_pids": self.latest_metrics.get("target_pids", []),
         }
-
-
-if __name__ == "__main__":
-    sm = WorkloadStateManager(persistence_count=3)
-    dummy_eval = {
-        "COMPILATION": {
-            "cpu_attribution": 0.8,
-            "ram_attribution": 0.3,
-            "evidence_score": 2.0,
-            "score": 0.75,
-            "process_count": 2,
-            "matched_processes": [{"pid": 123, "name": "gcc", "cpu_percent": 60.0, "memory_rss_mb": 100.0}],
-        }
-    }
-    dummy_sys = {"cpu_usage_percent": 85.0}
-
-    st1 = sm.update(dummy_eval, dummy_sys)
-    assert st1["state"] == WorkloadState.OBSERVING
-    assert st1["consecutive_cycles"] == 1
-
-    st2 = sm.update(dummy_eval, dummy_sys)
-    assert st2["state"] == WorkloadState.OBSERVING
-    assert st2["consecutive_cycles"] == 2
-
-    st3 = sm.update(dummy_eval, dummy_sys)
-    assert st3["state"] == WorkloadState.CONFIRMED
-    assert st3["consecutive_cycles"] == 3
-
-    print(f"[✔] state_manager tests passed successfully. State: {st3['state']}, Workload: {st3['workload']}")

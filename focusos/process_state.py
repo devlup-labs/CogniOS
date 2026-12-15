@@ -77,22 +77,6 @@ def _ensure_registry_table(conn: sqlite3.Connection) -> None:
     """)
 
 
-def _init_db(db_path: str | None = None):
-    """Initializes the process_state_registry table for crash-resilient rollback tracking."""
-    target_db = _resolve_db_path(db_path)
-    try:
-        parent = os.path.dirname(target_db)
-        if parent:
-            os.makedirs(parent, exist_ok=True)
-        conn = sqlite3.connect(target_db, timeout=5.0)
-        try:
-            _ensure_registry_table(conn)
-            conn.commit()
-        finally:
-            conn.close()
-    except Exception:
-        pass
-
 
 def save_originals_batch(entries: list[dict], db_path: str | None = None) -> None:
     """Persist multiple process_state_registry entries in a single SQLite connection and commit."""
@@ -450,11 +434,6 @@ def is_tracked(pid: int, db_path: str | None = None) -> bool:
     _ensure_loaded(db_path)
     return pid in _registry
 
-
-def get_tracked_pids(db_path: str | None = None) -> list[int]:
-    """Returns a list of all currently tracked PIDs."""
-    _ensure_loaded(db_path)
-    return list(_registry.keys())
 
 
 def clear_registry(db_path: str | None = None):

@@ -12,8 +12,6 @@ DISK_STD_FLOOR = 0.5
 MEM_STD_FLOOR = 0.2
 SWAP_STD_FLOOR = 0.2
 
-WARMUP_MIN_SAMPLES = 120
-
 _replay_tls = threading.local()
 
 
@@ -265,12 +263,6 @@ def _format_chain(chain: list[dict], max_events: int = 25) -> str:
         lines.append(f"\n...(chain truncated to {max_events} most significant events)")
     return "\n".join(lines)
 
-
-def _trend_summary(rows: list[dict]) -> str:
-    # Summarize metric trends over the window for LLM context
-    if not rows:
-        return "No data."
-    return analyze_window_numpy(rows)["trend_summary"]
 
 
 def get_last_replay_analytics(crash_time: float, window_minutes: int) -> dict | None:
