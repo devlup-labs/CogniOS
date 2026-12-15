@@ -64,6 +64,13 @@ def get_rust_kernel():
     return _rust_kernel if is_rust_kernel_active() else None
 
 
+def require_rust_kernel():
+    """Return the loaded Rust extension; raise if it is unavailable (no Python fallback exists)."""
+    if _rust_kernel is None:
+        raise RuntimeError("The focusos_kernel Rust extension is required but not loaded.")
+    return _rust_kernel
+
+
 @contextlib.contextmanager
 def force_python_fallback():
     """Context manager to temporarily force pure-Python fallback execution (e.g. in parity/fallback tests)."""

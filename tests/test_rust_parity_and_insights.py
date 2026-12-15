@@ -33,13 +33,9 @@ import db
 from blackbox import replay as bb_replay
 from focusos.attribution import (
     compute_cpu_attribution,
-    compute_cpu_attribution_py,
     compute_evidence_score,
-    compute_evidence_score_py,
     compute_ram_attribution,
-    compute_ram_attribution_py,
     compute_workload_score,
-    compute_workload_score_py,
 )
 from focusos.kernel import force_python_fallback, get_rust_kernel, is_rust_kernel_active
 from focusos.optimisation import apply_policy, restore_workload_state

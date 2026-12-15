@@ -37,15 +37,10 @@ import config
 import db
 from focusos.attribution import (
     compute_cpu_attribution,
-    compute_cpu_attribution_py,
     compute_evidence_score,
-    compute_evidence_score_py,
     compute_persistence_ratio,
-    compute_persistence_ratio_py,
     compute_ram_attribution,
-    compute_ram_attribution_py,
     compute_workload_score,
-    compute_workload_score_py,
 )
 from focusos.kernel import force_python_fallback, is_rust_kernel_active
 from focusos.rules.process_vocab import (
@@ -53,11 +48,8 @@ from focusos.rules.process_vocab import (
     PROTECTED_NAMES,
     WORKLOAD_BUCKETS,
     is_protected_process,
-    is_protected_process_py,
     match_process_to_bucket,
-    match_process_to_bucket_py,
     match_processes_batch,
-    match_processes_batch_py,
 )
 from focusos.policy import get_policy
 from focusos.rules.rule_engine import evaluate

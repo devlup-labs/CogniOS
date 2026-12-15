@@ -323,21 +323,14 @@ class TestFocusOSVectorizationAndParity(unittest.TestCase):
     """Requirements 6, 7, 8, 9 & Acceptance Criteria 2: Feature extraction, regexes, Booster.inplace_predict."""
 
 
-    def test_08_process_vocab_precompiled_regex_parity(self):
-        self.assertEqual(len(process_vocab._COMPILED_BUCKET_PATTERNS), len(process_vocab.WORKLOAD_BUCKETS))
-        self.assertIsInstance(process_vocab._COMPILED_PROTECTED_PATTERN, re.Pattern)
-
-        test_names = [
-            "gcc", "/usr/bin/clang++", "code-insiders", "google-chrome-stable",
-            "zoom", "steam", "ffmpeg", "systemd", "kworker/u16:2", "pipewire",
-            "unknown_service", "my_code_helper_99", "",
-        ]
-        for name in test_names:
-            self.assertEqual(
-                process_vocab.match_process_to_bucket_py(name),
-                process_vocab.match_process_to_bucket_uncompiled_py(name),
-                f"Bucket mismatch on process name {name!r}",
-            )
+    def test_08_process_vocab_expected_buckets(self):
+        expected = {
+            "gcc": "COMPILATION", "/usr/bin/clang++": "COMPILATION",
+            "google-chrome-stable": "BROWSING", "ffmpeg": "MEDIA_PROCESSING",
+            "systemd": None, "kworker/u16:2": None, "unknown_service": None, "": None,
+        }
+        for name, bucket in expected.items():
+            self.assertEqual(process_vocab.match_process_to_bucket(name), bucket, name)
         self.assertTrue(process_vocab.is_protected_process("systemd"))
         self.assertTrue(process_vocab.is_protected_process("kworker/0:1"))
         self.assertFalse(process_vocab.is_protected_process("google-chrome"))
