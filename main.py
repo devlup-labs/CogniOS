@@ -122,7 +122,12 @@ def main(ui_mode="browser"):
     # 2. Start the existing dashboard so localhost and launcher use one UI.
     dashboard_log = open(dashboard_log_path, 'w')
     dashboard_process = subprocess.Popen(
-        [sys.executable, "-m", "streamlit", "run", dashboard_script, "--server.headless=true"],
+        [
+            sys.executable, "-m", "streamlit", "run", dashboard_script,
+            "--server.headless=true",
+            "--server.address=127.0.0.1",
+            "--browser.gatherUsageStats=false",
+        ],
         stdout=dashboard_log,
         stderr=dashboard_log,
     )

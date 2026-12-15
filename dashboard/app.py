@@ -136,14 +136,36 @@ def render_help_dialog():
         st.rerun()
 
 
-# Inject Font Awesome, Google Fonts and Custom Dark Cyberpunk Button/Card CSS
+# Inject custom dark cyberpunk button/card CSS (no external fonts or icon CDNs)
 _DASHBOARD_CSS = """
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
 <style>
-    @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
+    /* Icons: Streamlit bundles Material Symbols locally, so no CDN is needed. */
+    i.fa-solid { font-family: 'Material Symbols Rounded'; font-style: normal; font-weight: 400; line-height: 1; display: inline-block; vertical-align: -0.15em; font-size: 1.15em; font-feature-settings: 'liga'; -webkit-font-smoothing: antialiased; }
+    i.fa-microchip::before { content: 'memory'; }
+    i.fa-memory::before { content: 'memory_alt'; }
+    i.fa-brain::before { content: 'psychology'; }
+    i.fa-bolt::before { content: 'bolt'; }
+    i.fa-shield-halved::before { content: 'shield'; }
+    i.fa-database::before { content: 'database'; }
+    i.fa-clock-rotate-left::before { content: 'history'; }
+    i.fa-terminal::before { content: 'terminal'; }
+    i.fa-stethoscope::before { content: 'stethoscope'; }
+    i.fa-scale-balanced::before { content: 'balance'; }
+    i.fa-satellite-dish::before { content: 'satellite_alt'; }
+    i.fa-network-wired::before { content: 'lan'; }
+    i.fa-microscope::before { content: 'biotech'; }
+    i.fa-magnifying-glass-chart::before { content: 'query_stats'; }
+    i.fa-list-check::before { content: 'checklist'; }
+    i.fa-heart-pulse::before { content: 'monitor_heart'; }
+    i.fa-hard-drive::before { content: 'hard_drive'; }
+    i.fa-gauge-high::before { content: 'speed'; }
+    i.fa-fire-flame-curved::before { content: 'local_fire_department'; }
+    i.fa-circle::before { content: 'circle'; }
+    i.fa-chart-line::before { content: 'show_chart'; }
+    i.fa-box-archive::before { content: 'inventory_2'; }
 
     html, body, [class*="css"] {
-        font-family: 'Plus Jakarta Sans', -apple-system, sans-serif !important;
+        font-family: 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', 'Noto Sans', sans-serif !important;
     }
 
     .stApp {
@@ -268,7 +290,7 @@ _DASHBOARD_CSS = """
 
     /* Headings & Typography */
     h1, h2, h3, h4, h5, h6 {
-        font-family: 'Plus Jakarta Sans', sans-serif !important;
+        font-family: 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', 'Noto Sans', sans-serif !important;
         letter-spacing: -0.5px !important;
     }
 
@@ -370,7 +392,7 @@ _DASHBOARD_CSS = """
     .sidebar-brand-sub {
         font-size: 11px;
         color: #00f5c4;
-        font-family: 'JetBrains Mono', monospace;
+        font-family: 'JetBrains Mono', ui-monospace, 'DejaVu Sans Mono', 'Liberation Mono', monospace;
         letter-spacing: 1.2px;
         margin-top: 4px;
         display: flex;
@@ -399,7 +421,7 @@ _DASHBOARD_CSS = """
         font-size: 10px;
         font-weight: 800;
         color: #475569;
-        font-family: 'JetBrains Mono', monospace;
+        font-family: 'JetBrains Mono', ui-monospace, 'DejaVu Sans Mono', 'Liberation Mono', monospace;
         letter-spacing: 2px;
         text-transform: uppercase;
         margin: 10px 0 6px 6px;
@@ -424,7 +446,7 @@ _DASHBOARD_CSS = """
         border-radius: 10px !important;
         padding: 11px 16px !important;
         font-size: 13.5px !important;
-        font-family: 'Plus Jakarta Sans', sans-serif !important;
+        font-family: 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', 'Noto Sans', sans-serif !important;
         font-weight: 600 !important;
         text-align: left !important;
         width: 100% !important;
@@ -473,7 +495,7 @@ _DASHBOARD_CSS = """
         border: 1px solid rgba(255, 255, 255, 0.14) !important;
         border-radius: 8px !important;
         padding: 8px 16px !important;
-        font-family: 'JetBrains Mono', monospace !important;
+        font-family: 'JetBrains Mono', ui-monospace, 'DejaVu Sans Mono', 'Liberation Mono', monospace !important;
         font-size: 13px !important;
         font-weight: 600 !important;
         transition: all 0.2s ease-in-out !important;
@@ -510,7 +532,7 @@ _DASHBOARD_CSS = """
         background: rgba(239, 68, 68, 0.15) !important;
         color: #ef4444 !important;
         border: 1px solid rgba(239, 68, 68, 0.4) !important;
-        font-family: 'Plus Jakarta Sans', sans-serif !important;
+        font-family: 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', 'Noto Sans', sans-serif !important;
         font-weight: 700 !important;
         letter-spacing: 0.5px !important;
     }
@@ -527,7 +549,7 @@ _DASHBOARD_CSS = """
         color: #00f5c4 !important;
         border: 1px solid rgba(0, 245, 196, 0.4) !important;
         font-weight: 700 !important;
-        font-family: 'Plus Jakarta Sans', sans-serif !important;
+        font-family: 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', 'Noto Sans', sans-serif !important;
     }
     .synth-btn-box div.stButton > button:hover {
         background: linear-gradient(135deg, rgba(0, 245, 196, 0.35) 0%, rgba(14, 165, 233, 0.28) 100%) !important;
@@ -567,7 +589,7 @@ _DASHBOARD_CSS = """
         color: #00f5c4 !important;
         font-size: 13px !important;
         font-weight: 800 !important;
-        font-family: 'JetBrains Mono', monospace !important;
+        font-family: 'JetBrains Mono', ui-monospace, 'DejaVu Sans Mono', 'Liberation Mono', monospace !important;
         text-transform: uppercase !important;
         letter-spacing: 1px !important;
         margin-top: 16px !important;
@@ -609,7 +631,7 @@ _DASHBOARD_CSS = """
         border: 1px solid #1a273b !important;
         border-radius: 8px !important;
         padding: 10px 4px !important;
-        font-family: 'JetBrains Mono', monospace !important;
+        font-family: 'JetBrains Mono', ui-monospace, 'DejaVu Sans Mono', 'Liberation Mono', monospace !important;
         font-size: 13px !important;
         font-weight: 700 !important;
         box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25) !important;
@@ -637,7 +659,7 @@ _DASHBOARD_CSS = """
         border-radius: 8px;
         padding: 6px 14px;
         font-size: 11.5px;
-        font-family: 'JetBrains Mono', monospace;
+        font-family: 'JetBrains Mono', ui-monospace, 'DejaVu Sans Mono', 'Liberation Mono', monospace;
         color: #cbd5e1;
         display: inline-flex;
         align-items: center;
@@ -670,7 +692,7 @@ _DASHBOARD_CSS = """
         font-size: 40px;
         font-weight: 800;
         color: #00f5c4;
-        font-family: 'JetBrains Mono', monospace;
+        font-family: 'JetBrains Mono', ui-monospace, 'DejaVu Sans Mono', 'Liberation Mono', monospace;
         line-height: 1.1;
         letter-spacing: -1px;
     }
@@ -682,7 +704,7 @@ _DASHBOARD_CSS = """
         border-radius: 6px;
         font-size: 11px;
         font-weight: 700;
-        font-family: 'JetBrains Mono', monospace;
+        font-family: 'JetBrains Mono', ui-monospace, 'DejaVu Sans Mono', 'Liberation Mono', monospace;
         letter-spacing: 0.5px;
     }
 
@@ -692,7 +714,7 @@ _DASHBOARD_CSS = """
         color: #ffffff !important;
         border: 1px solid #1a273b !important;
         border-radius: 8px !important;
-        font-family: 'Plus Jakarta Sans', sans-serif !important;
+        font-family: 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', 'Noto Sans', sans-serif !important;
         font-size: 14px !important;
         box-shadow: inset 0 2px 4px rgba(0,0,0,0.3) !important;
     }
@@ -736,7 +758,7 @@ _DASHBOARD_CSS = """
         color: #e2e8f0 !important;
         border: 1px solid #1c2a3d !important;
         border-radius: 8px !important;
-        font-family: 'JetBrains Mono', monospace !important;
+        font-family: 'JetBrains Mono', ui-monospace, 'DejaVu Sans Mono', 'Liberation Mono', monospace !important;
         font-size: 12px !important;
         font-weight: 600 !important;
         transition: all 0.2s ease-in-out !important;
@@ -823,7 +845,7 @@ _DASHBOARD_CSS = """
         background: rgba(0, 245, 196, 0.12) !important;
         border: 1px solid rgba(0, 245, 196, 0.35) !important;
         color: #00f5c4 !important;
-        font-family: 'JetBrains Mono', monospace !important;
+        font-family: 'JetBrains Mono', ui-monospace, 'DejaVu Sans Mono', 'Liberation Mono', monospace !important;
         font-size: 11.5px !important;
         font-weight: 800 !important;
         letter-spacing: 0.5px !important;
@@ -848,7 +870,7 @@ _DASHBOARD_CSS = """
         background: rgba(100, 116, 139, 0.15) !important;
         border: 1px solid rgba(100, 116, 139, 0.35) !important;
         color: #cbd5e1 !important;
-        font-family: 'JetBrains Mono', monospace !important;
+        font-family: 'JetBrains Mono', ui-monospace, 'DejaVu Sans Mono', 'Liberation Mono', monospace !important;
         font-size: 11.5px !important;
         font-weight: 800 !important;
         letter-spacing: 0.5px !important;
@@ -868,7 +890,7 @@ _DASHBOARD_CSS = """
         background: #141c2b !important;
         border: 1px solid #1f2d42 !important;
         color: #cbd5e1 !important;
-        font-family: 'JetBrains Mono', monospace !important;
+        font-family: 'JetBrains Mono', ui-monospace, 'DejaVu Sans Mono', 'Liberation Mono', monospace !important;
         font-size: 11.5px !important;
         font-weight: 600 !important;
         padding: 7px 10px !important;
@@ -898,7 +920,7 @@ _DASHBOARD_CSS = """
         border-radius: 10px !important;
         padding: 11px 16px !important;
         font-size: 13.5px !important;
-        font-family: 'Plus Jakarta Sans', sans-serif !important;
+        font-family: 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', 'Noto Sans', sans-serif !important;
         font-weight: 600 !important;
         width: 100% !important;
         min-height: 44px !important;
@@ -959,7 +981,7 @@ _DASHBOARD_CSS = """
         margin: 4px 0 0 0 !important;
         color: #64748b !important;
         font-size: 13px !important;
-        font-family: 'JetBrains Mono', monospace !important;
+        font-family: 'JetBrains Mono', ui-monospace, 'DejaVu Sans Mono', 'Liberation Mono', monospace !important;
     }
     .cognios-header-badges {
         display: flex;
@@ -974,7 +996,7 @@ _DASHBOARD_CSS = """
         border-radius: 8px;
         padding: 6px 14px;
         font-size: 11.5px;
-        font-family: 'JetBrains Mono', monospace;
+        font-family: 'JetBrains Mono', ui-monospace, 'DejaVu Sans Mono', 'Liberation Mono', monospace;
         font-weight: 700;
         display: inline-flex;
         align-items: center;
@@ -1313,7 +1335,7 @@ def main():
         config.reload_config_overrides_if_changed()
     st.set_page_config(
         page_title="CogniOS — System Observability & AI Diagnostics",
-        page_icon="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/svgs/solid/terminal.svg",
+        page_icon=":material/terminal:",
         layout="wide",
         initial_sidebar_state="expanded",
     )

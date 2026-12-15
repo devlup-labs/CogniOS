@@ -1,0 +1,7 @@
+# CogniOS is a local tool: bind to localhost only and send no usage statistics.
+[server]
+headless = true
+address = "127.0.0.1"
+
+[browser]
+gatherUsageStats = false

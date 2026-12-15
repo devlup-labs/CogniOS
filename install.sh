@@ -133,7 +133,7 @@ rsync -a --delete \
     --exclude='.venv' \
     --exclude='.git' \
     --exclude='__pycache__' \
-    --exclude='.streamlit' \
+    --exclude='.streamlit/secrets.toml' \
     --exclude='.env' \
     --exclude='*.db' \
     --exclude='*.db-shm' \

@@ -75,7 +75,8 @@ cognios_telemetry.db-wal
 blackbox.db-shm
 blackbox.db-wal
 /Evolution of Blackbox
-.streamlit
+.streamlit/*
+!.streamlit/config.toml
 
 # Rust / PyO3 build artifacts
 target/
