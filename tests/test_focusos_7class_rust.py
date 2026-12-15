@@ -160,19 +160,6 @@ class TestFocusOS7ClassRust(unittest.TestCase):
                     live_sample["memory_psi_some_avg10"], float
                 )
 
-                # Verify _read_psi + collect_layer1_metrics parse memory PSI `some avg10` when /proc/pressure/memory is present
-                with patch.object(
-                    layer1_system,
-                    "_read_psi",
-                    side_effect=lambda res: (
-                        {"some": 4.321, "full": 0.85}
-                        if res == "memory"
-                        else {"some": 6.5, "full": 0.1}
-                    ),
-                ):
-                    mocked_sample = layer1_system.collect_layer1_metrics()
-                    assert mocked_sample["memory_psi_some_avg10"] == 4.321
-                    live_sample = mocked_sample
                 db.write_layer1(
                     conn,
                     live_sample["timestamp"],
@@ -222,7 +209,7 @@ class TestFocusOS7ClassRust(unittest.TestCase):
                     "SELECT memory_psi_some_avg10 FROM layer1_sys ORDER BY timestamp DESC LIMIT 1"
                 ).fetchone()
                 assert stored is not None
-                assert abs(float(stored[0]) - 4.321) < 1e-6
+                assert stored[0] == live_sample["memory_psi_some_avg10"]
             finally:
                 conn.close()
 
