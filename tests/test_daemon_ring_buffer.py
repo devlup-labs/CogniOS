@@ -8,6 +8,8 @@ import unittest
 import json
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 import cognios_as_daemon
 
 
@@ -183,7 +185,18 @@ class DaemonRingBufferTests(unittest.TestCase):
         self.assertIsNone(ring.layer1_frame(limit=30, min_rows=5))
         self.assertIsNone(ring.layer2_frame(limit=6, min_rows=2))
 
-    def test_07_warm_snapshot_meets_sub_005ms_budget(self):
+    def test_07_repeated_snapshots_are_complete_and_isolated(self):
+        ring = cognios_as_daemon.FocusWindowRingBuffer(max_layer1=30, max_layer2=6)
+        for index in range(30):
+            ring.append_layer1(_layer1_row(index))
+        first = ring.layer1_frame(limit=30, min_rows=30)
+        for _ in range(50):
+            frame = ring.layer1_frame(limit=30, min_rows=30)
+            self.assertEqual(len(frame), 30)
+        self.assertEqual(len(first), 30)
+
+    @pytest.mark.perf
+    def test_07b_warm_snapshot_meets_sub_005ms_budget(self):
         ring = cognios_as_daemon.FocusWindowRingBuffer(max_layer1=30, max_layer2=6)
         for index in range(30):
             ring.append_layer1(_layer1_row(index))

@@ -26,3 +26,4 @@ desktop = [
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+markers = ["perf: wall-clock budget tests, run only with COGNIOS_PERF_TESTS=1"]

@@ -29,6 +29,13 @@ import db
 from focusos.kernel import force_python_fallback, get_rust_kernel, is_rust_kernel_active
 from focusos import optimisation, process_state
 
+# Rust candidate discovery deliberately ignores UID 0 processes, so tests that
+# spawn live children and expect them to be actuated only make sense unprivileged.
+requires_unprivileged = unittest.skipIf(
+    os.geteuid() == 0, "live child-process actuation is refused for UID 0 by design"
+)
+PERF = os.environ.get("COGNIOS_PERF_TESTS") == "1"
+
 
 def _write_fake_pid(
     proc_root: str,
@@ -168,7 +175,10 @@ class TestRustActuationAndRollback(unittest.TestCase):
             self.assertEqual(sorted(a["pid"] for a in actions_ok), [200, 201, 202])
             self.assertEqual(sorted(s["pid"] for s in saved_ok), [200, 201, 202])
 
-        # Live host parity: spawned non-root child process appears identically in Rust and Python discovery
+    @requires_unprivileged
+    def test_01b_live_candidate_discovery_matches_python(self):
+        """Live host parity: a spawned non-root child appears identically in Rust and Python discovery."""
+        rk = get_rust_kernel()
         child = subprocess.Popen(["sleep", "5"])
         try:
             rs_targets, _rs_bgs = rk.discover_policy_candidates_rs("TEST_TARGET", [child.pid], "/proc")
@@ -178,6 +188,7 @@ class TestRustActuationAndRollback(unittest.TestCase):
             child.terminate()
             child.wait(timeout=5)
 
+    @requires_unprivileged
     def test_02_live_child_actuation_affinity_gating_and_rollback(self):
         """Rust optimisation.apply_policy() + restore_workload_state() actuate and restore child processes cleanly."""
         self.assertTrue(optimisation._can_use_rust_actuation())
@@ -338,8 +349,12 @@ class TestRustActuationAndRollback(unittest.TestCase):
         self.assertTrue(optimisation._can_use_rust_actuation())
         self.assertTrue(process_state._can_use_rust_rollback())
 
-    def test_05_batch_actuation_and_rollback_latency_under_1_5ms(self):
-        """Rust batch actuation and rollback complete in <1.5 ms median latency without mutating host processes."""
+    @requires_unprivileged
+    def test_05a_live_batch_actuation_is_advisory_and_leaves_processes_untouched(self):
+        """Live /proc batch actuation reports advisory-only and never mutates real child processes.
+
+        The latency budget is only asserted when COGNIOS_PERF_TESTS=1.
+        """
         rk = get_rust_kernel()
 
         # 1. Live /proc batch actuation & rollback across real spawned child processes (isolated TEST_TARGET workload)
@@ -386,6 +401,8 @@ class TestRustActuationAndRollback(unittest.TestCase):
             # unrelated CI/desktop workload turn this into a flaky fixed SLA.
             proc_count = sum(name.isdigit() for name in os.listdir("/proc"))
             live_sla_ms = 1.5 + max(0, proc_count - 256) * 0.002
+            if not PERF:
+                return
             self.assertLess(
                 live_act_med,
                 live_sla_ms,
@@ -403,6 +420,13 @@ class TestRustActuationAndRollback(unittest.TestCase):
                 c.terminate()
             for c in children:
                 c.wait(timeout=5)
+
+    def test_05b_synthetic_batch_actuation_rollback_and_gil_release(self):
+        """Synthetic 120-PID /proc mix: correct action/restore counts and the GIL is released.
+
+        The latency budget is only asserted when COGNIOS_PERF_TESTS=1.
+        """
+        rk = get_rust_kernel()
 
         # 2. Realistic synthetic 120-PID mix + concurrent GIL-release verification on in-memory tmpfs
         tmp_base = "/dev/shm" if os.path.isdir("/dev/shm") and os.access("/dev/shm", os.W_OK) else None
@@ -494,6 +518,8 @@ class TestRustActuationAndRollback(unittest.TestCase):
 
             act_med = statistics.median(act_times_ms)
             rb_med = statistics.median(rb_times_ms)
+            if not PERF:
+                return
             self.assertLess(
                 act_med,
                 1.5,
