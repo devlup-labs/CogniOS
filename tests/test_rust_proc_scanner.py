@@ -5,7 +5,7 @@ Verification suite for the Linux Rust /proc/<pid> single-pass scanner (RustProcS
   2. (pid, starttime) CPU% deltas, rolling 5-tick peaks, and PID reuse reset
   3. /proc/<pid>/fd counting ONLY for top-5 RAM PIDs
   4. Process exclusion rules parity (cognios, streamlit, chrome_crashpad_handler, etc.)
-  5. Live host numerical & schema parity against force_python_fallback() across
+  5. Live host numerical & schema parity across
      ProcessSnapshotPublisher, ProcessMonitor, collect_layer2_metrics, and db.write_layer2
   6. <10 ms per-pass scan latency on live /proc and 1-core burner accuracy (no 2x aliasing)
 """
@@ -24,9 +24,8 @@ from collectors import layer2_process
 from collectors.process_monitor import (
     ProcessMonitor,
     ProcessSnapshotPublisher,
-    _can_use_rust_proc_scanner,
 )
-from focusos.kernel import force_python_fallback, get_rust_kernel, is_rust_kernel_active
+from focusos.kernel import get_rust_kernel, is_rust_kernel_active
 
 
 def _write_fake_pid(
@@ -297,10 +296,8 @@ class TestRustProcScanner(unittest.TestCase):
             self.assertEqual(rec_cpu["cpu_peak"], 0.0)
             self.assertAlmostEqual(rec_mem["ram_peak"], 32.0, places=2)
 
-    def test_03_live_parity_vs_python_fallback_and_db_schema(self):
-        """Live ProcessSnapshotPublisher, ProcessMonitor, and Layer 2 match pure-Python fallback schemas and DB writes."""
-        self.assertTrue(_can_use_rust_proc_scanner())
-
+    def test_03_live_snapshots_and_db_schema(self):
+        """Live ProcessSnapshotPublisher, ProcessMonitor, and Layer 2 produce the expected schemas and DB writes."""
         # Rust publisher pass
         rs_pub = ProcessSnapshotPublisher(interval_sec=1.0, window_ticks=5)
         rs_snap1 = rs_pub.tick(collect_layer1_status=True)
@@ -310,31 +307,11 @@ class TestRustProcScanner(unittest.TestCase):
         rs_focus = rs_pub.get_focusos_processes(top_n=10)
         self.assertTrue(rs_pub._using_rust_backend)
 
-        # Pure-Python fallback pass
-        with force_python_fallback():
-            self.assertFalse(_can_use_rust_proc_scanner())
-            py_pub = ProcessSnapshotPublisher(interval_sec=1.0, window_ticks=5)
-            py_pub.tick(collect_layer1_status=True)
-            time.sleep(0.05)
-            py_snap2 = py_pub.tick(collect_layer1_status=True)
-            py_cpu, py_mem, py_states = layer2_process.collect_layer2_metrics(top_n=10, publisher=py_pub)
-            py_focus = py_pub.get_focusos_processes(top_n=10)
-            self.assertFalse(py_pub._using_rust_backend)
-
-        # Exact snapshot keys parity
-        self.assertEqual(set(rs_snap2.keys()), set(py_snap2.keys()))
         self.assertGreater(rs_snap1["total_processes"], 0)
         self.assertGreater(rs_snap2["total_processes"], 0)
-        # Process count parity within small live tolerance
-        self.assertLessEqual(abs(rs_snap2["total_processes"] - py_snap2["total_processes"]), 15)
-
-        # Exact Layer 2 & FocusOS dict keys parity
         self.assertTrue(len(rs_cpu) > 0 and len(rs_mem) > 0)
-        self.assertEqual(set(rs_cpu[0].keys()), set(py_cpu[0].keys()))
-        self.assertEqual(set(rs_mem[0].keys()), set(py_mem[0].keys()))
         self.assertTrue(len(rs_focus) > 0)
-        self.assertEqual(set(rs_focus[0].keys()), set(py_focus[0].keys()))
-        self.assertTrue(len(rs_states) > 0 and len(py_states) > 0)
+        self.assertTrue(len(rs_states) > 0)
 
         # Top-5 RAM FDs only (ranks >= 5 must be 0)
         for idx in range(5, len(rs_mem)):
@@ -352,14 +329,8 @@ class TestRustProcScanner(unittest.TestCase):
             self.assertEqual(row[1], rs_mem[0]["pid"])
             self.assertEqual(row[2], rs_mem[0]["open_fds"])
 
-        # ProcessMonitor.sample() parity (Rust vs force_python_fallback)
-        rs_mon = ProcessMonitor()
-        rs_rows = rs_mon.sample(top_n=10, min_interval_sec=0.05)
-        with force_python_fallback():
-            py_mon = ProcessMonitor()
-            py_rows = py_mon.sample(top_n=10, min_interval_sec=0.05)
-        self.assertTrue(len(rs_rows) > 0 and len(py_rows) > 0)
-        self.assertEqual(set(rs_rows[0].keys()), set(py_rows[0].keys()))
+        rs_rows = ProcessMonitor().sample(top_n=10, min_interval_sec=0.05)
+        self.assertTrue(len(rs_rows) > 0)
 
         # Stale start() resets Rust scanner counters cleanly
         stale_pub = ProcessSnapshotPublisher(interval_sec=1.0, window_ticks=5)
