@@ -25,9 +25,6 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 PID_FILE = os.path.join(BASE_DIR, ".cognios_daemon.pid")
 DB_FILES = (
     "cognios_telemetry.db",
-    "os_doctor.db",
-    os.path.join("os_doctor", "alerts.db"),
-    os.path.join("blackbox", "blackbox.db"),
 )
 
 

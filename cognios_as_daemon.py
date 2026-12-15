@@ -32,7 +32,7 @@ import config
 from logging_utils import get_layer_logger
 from notifier import run_notifier, update_metrics, get_latest_metrics, notify, notify_critical
 
-from blackbox.recorder import get_blackbox_conn, create_blackbox_table, write_telemetry
+from blackbox.recorder import get_blackbox_conn
 from blackbox.heartbeat import (
     create_heartbeat_table,
     update_heartbeat,
@@ -242,7 +242,6 @@ def run_layer1_loop(stop_event, publisher=None, poll_interval: float = 1.0, ring
     try:
         conn = create_connection(DB_PATH)
         bb_conn = get_blackbox_conn()
-        create_blackbox_table(bb_conn)
         create_heartbeat_table(bb_conn)
 
         crash_info = full_crash_check(bb_conn)
@@ -330,8 +329,7 @@ def run_layer1_loop(stop_event, publisher=None, poll_interval: float = 1.0, ring
                     **{col: metrics.get(col) for col in list(LAYER1_NEW_COLUMNS) + ['udp_tcp_ratio']}
                 )
 
-                # --- Write to BlackBox rolling-window DB ---
-                write_telemetry(bb_conn, metrics)
+                # BlackBox replays layer1_sys, so only the heartbeat is written.
                 update_heartbeat(bb_conn)
                 update_metrics(metrics)
 

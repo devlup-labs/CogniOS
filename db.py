@@ -156,6 +156,12 @@ LAYER1_NEW_COLUMNS = {
 def create_connection(db_path):
     conn = sqlite3.connect(db_path, check_same_thread=False)
     _harden_connection(conn)
+    init_layer1_db(conn)
+    return conn
+
+
+def init_layer1_db(conn):
+    """Create ``layer1_sys`` (and add any missing columns) on an open connection."""
     cursor = conn.cursor()
     cursor.execute('''CREATE TABLE IF NOT EXISTS layer1_sys (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -223,7 +229,6 @@ def create_connection(db_path):
 
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_layer1_sys_timestamp ON layer1_sys (timestamp)")
     conn.commit()
-    return conn
 
 def _prune_layer1_records(
     conn: sqlite3.Connection,

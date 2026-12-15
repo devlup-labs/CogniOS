@@ -12,11 +12,12 @@ TELEMETRY_PRUNE_INTERVAL_SEC = 60  # Run telemetry retention cleanup once every 
 
 # OS Doctor Config
 # All paths are absolute (built from BASE_DIR) so they do not depend on the
-# folder you run a script from. Canonical calibration/training DB lives at
-# ./os_doctor.db (beside ./cognios_telemetry.db), while LLM alerts live at
-# os_doctor/alerts.db.
-OS_DOCTOR_DB_PATH = os.path.join(BASE_DIR, "os_doctor.db")
-ALERTS_DB_PATH = os.path.join(BASE_DIR, "os_doctor", "alerts.db")
+# folder you run a script from. The daemon writes ONE database file: alerts,
+# diagnoses, BlackBox heartbeat and telemetry are all tables of DB_PATH.
+# The old per-feature files are only read once to import their rows.
+OS_DOCTOR_DB_PATH = DB_PATH
+ALERTS_DB_PATH = DB_PATH
+LEGACY_ALERTS_DB_PATH = os.path.join(BASE_DIR, "os_doctor", "alerts.db")
 ALERTS_TABLE_NAME = "alerts"
 
 # OS Doctor detector: PSI/kernel rules plus a baseline learned on this host
@@ -58,9 +59,8 @@ def _normalize_groq_model(model_value) -> str:
 
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
 GROQ_MODEL = _normalize_groq_model(os.getenv("GROQ_MODEL", DEFAULT_GROQ_MODEL))
-BLACKBOX_DB_PATH = os.path.join(BASE_DIR, "blackbox", "blackbox.db")
+BLACKBOX_DB_PATH = DB_PATH
 BLACKBOX_WINDOW_SEC = 1800  # 30 minutes
-BLACKBOX_PRUNE_INTERVAL_SEC = 60 # Run database cleanup once every 60 seconds
 BLACKBOX_CRASH_GAP_SEC = 30   # SIGKILL-only fallback, not the primary check
 
 BLACKBOX_Z_THRESHOLD     = 2.8    # std deviations for spike

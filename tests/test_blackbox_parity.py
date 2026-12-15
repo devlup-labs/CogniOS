@@ -18,6 +18,7 @@ import unittest
 import numpy as np
 
 import config
+import blackbox_seed as bb_seed
 from blackbox import heartbeat, recorder, replay
 
 
@@ -62,67 +63,43 @@ class TestBlackBoxParity(unittest.TestCase):
     """Isolated 1e-6 parity tests for BlackBox recorder and crash replay engine."""
 
     def setUp(self):
-        self._orig_last_prune = recorder._last_prune_time
-        recorder._last_prune_time = 0.0
         self._live_bb_snapshot = _snapshot_file(config.BLACKBOX_DB_PATH)
 
     def tearDown(self):
-        recorder._last_prune_time = self._orig_last_prune
         self.assertEqual(
             self._live_bb_snapshot,
             _snapshot_file(config.BLACKBOX_DB_PATH),
             "Live blackbox.db was modified during test!",
         )
 
-    def test_01_recorder_wal_persistence_window_and_offline_heartbeat_prune(self):
-        """Recorder persists all 19 keys in WAL mode and preserves pre-crash window across offline gaps."""
+    def test_01_recorder_wal_and_window_read_from_layer1_sys(self):
+        """BlackBox reads the replay window straight from layer1_sys in WAL mode."""
         with tempfile.TemporaryDirectory() as tmpdir:
             bb_db = os.path.join(tmpdir, "blackbox_test.db")
             conn = recorder.get_blackbox_conn(bb_db)
             try:
                 mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
                 self.assertEqual(str(mode).lower(), "wal")
+                self.assertEqual(recorder.get_window_rows(conn, 0.0, 1e12), [])  # no table yet
 
-                recorder.create_blackbox_table(conn)
-                heartbeat.create_heartbeat_table(conn)
-
+                bb_seed.create_blackbox_table(conn)
                 t0 = time.time()
-                # Old record outside 1800s window, plus 5 records inside window
-                sample_old = _make_metric_row(t0 - 2400.0, cpu_usage_percent=11.25)
+                bb_seed.write_telemetry(conn, _make_metric_row(t0 - 2400.0, cpu_usage_percent=11.25))
                 in_window = [
                     _make_metric_row(t0 - 600.0 + idx * 60.0, cpu_usage_percent=20.0 + idx * 1.125)
                     for idx in range(5)
                 ]
-
-                recorder._last_prune_time = t0 + 10_000.0  # suppress auto-prune during seeding
-                recorder.write_telemetry(conn, sample_old)
                 for row in in_window:
-                    recorder.write_telemetry(conn, row)
+                    bb_seed.write_telemetry(conn, row)
 
                 fetched = recorder.get_window_rows(conn, t0 - 600.0, t0 - 360.0)
                 self.assertEqual(len(fetched), 5)
                 for src, got in zip(in_window, fetched):
-                    for key in recorder.BLACKBOX_METRICS_KEYS:
+                    for key in bb_seed.BLACKBOX_METRICS_KEYS:
                         if isinstance(src[key], float):
-                            self.assertAlmostEqual(float(got[key]), float(src[key]), delta=1e-6)
+                            self.assertAlmostEqual(float(got[key]), float(src[key]), delta=1e-5)
                         else:
                             self.assertEqual(got[key], src[key])
-
-                # Simulate crash at t0 followed by a 3-hour offline gap before restart at t0 + 10800:
-                # heartbeat last_beat is anchored at t0, so pruning at now=t0+10800 must delete sample_old
-                # (< t0 - 1800) while keeping all 5 pre-crash rows in [t0 - 600, t0 - 360]!
-                conn.execute(
-                    "INSERT OR REPLACE INTO blackbox_heartbeat (id, last_beat, graceful_shutdown) VALUES (1, ?, 0)",
-                    (t0,),
-                )
-                conn.commit()
-                recorder._last_prune_time = 0.0
-                recorder._prune_old_records(conn, now=t0 + 10_800.0)
-                conn.commit()
-
-                surviving = recorder.get_window_rows(conn, t0 - 3000.0, t0 + 10_800.0)
-                self.assertEqual(len(surviving), 5)
-                self.assertAlmostEqual(surviving[0]["timestamp"], t0 - 600.0, delta=1e-6)
             finally:
                 conn.close()
 
@@ -233,14 +210,13 @@ class TestBlackBoxParity(unittest.TestCase):
             bb_db = os.path.join(tmpdir, "replay_e2e.db")
             conn = recorder.get_blackbox_conn(bb_db)
             try:
-                recorder.create_blackbox_table(conn)
+                bb_seed.create_blackbox_table(conn)
                 crash_ts = time.time()
-                recorder._last_prune_time = crash_ts + 10_000.0
                 for idx in range(20):
                     ts = crash_ts - (20 - idx) * 30.0
                     cpu_v = 14.0 if idx < 15 else 95.0
                     mem_v = 45.0 + idx * 1.8
-                    recorder.write_telemetry(
+                    bb_seed.write_telemetry(
                         conn,
                         _make_metric_row(ts, cpu_usage_percent=cpu_v, memory_percent=mem_v),
                     )

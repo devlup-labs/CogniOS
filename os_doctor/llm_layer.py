@@ -7,7 +7,7 @@ import sqlite3
 import threading
 from typing import Any, Dict, Optional
 
-from os_doctor.alerts_db import create_connection, ensure_wal_mode, init_alerts_db
+from os_doctor.alerts_db import create_connection, ensure_wal_mode, import_legacy_alerts, init_alerts_db
 from os_doctor.featuring import ML_FEATURES
 from os_doctor.explain import explain
 import config
@@ -553,6 +553,7 @@ def run_llm_daemon(poll_interval=POLL_INTERVAL_S, stop_event=None):
         conn = create_connection(ALERTS_DB_PATH)
         init_alerts_db(conn)
         init_diagnoses_table(conn)
+        import_legacy_alerts(conn)
 
         while not (stop_event is not None and stop_event.is_set()):
             try:

@@ -19,6 +19,7 @@ import pandas as pd
 
 import cognios_as_daemon
 import config
+import blackbox_seed as bb_seed
 import dashboard.data_provider as dp
 import db
 from focusos.state_manager import WorkloadState, WorkloadStateManager
@@ -452,7 +453,7 @@ class TestTimeParserAndSessionGuards(unittest.TestCase):
         self.assertEqual(proc.stdout.strip(), "01:45:00")
 
     def test_11_clean_daemon_shutdown_and_no_journalctl_false_crash(self):
-        """run_llm_daemon stops via stop_event, missing journalctl never flags crash, and BlackBox prune timers stay DB-isolated."""
+        """run_llm_daemon stops via stop_event, missing journalctl never flags crash, ."""
         import threading
         from blackbox import heartbeat, recorder
 
@@ -480,42 +481,6 @@ class TestTimeParserAndSessionGuards(unittest.TestCase):
             finally:
                 conn_clean.close()
 
-            # 2. BlackBox per-connection prune timers do not throttle separate databases
-            bb_a = os.path.join(tmpdir, "bb_a.db")
-            bb_b = os.path.join(tmpdir, "bb_b.db")
-            conn_a = recorder.get_blackbox_conn(bb_a)
-            conn_b = recorder.get_blackbox_conn(bb_b)
-            orig_prune = recorder._last_prune_time
-            try:
-                recorder.create_blackbox_table(conn_a)
-                heartbeat.create_heartbeat_table(conn_a)
-                recorder.create_blackbox_table(conn_b)
-                heartbeat.create_heartbeat_table(conn_b)
-                now = time.time()
-                old_row = {k: 1.0 for k in recorder.BLACKBOX_METRICS_KEYS}
-                old_row["timestamp"] = now - 3600.0
-                old_row["uptime_seconds"] = 100.0
-                for c in (conn_a, conn_b):
-                    recorder._last_prune_time = now + 10_000.0
-                    recorder.write_telemetry(c, old_row)
-                    fresh_row = dict(old_row, timestamp=now)
-                    recorder.write_telemetry(c, fresh_row)
-                recorder._last_prune_time = 0.0
-                with patch.object(heartbeat.time, "time", return_value=now):
-                    heartbeat.update_heartbeat(conn_a)
-                    heartbeat.update_heartbeat(conn_b)
-                recorder._prune_old_records(conn_a, now=now + 200.0)
-                conn_a.commit()
-                # Pruning conn_a must not prevent conn_b from pruning at the exact same timestamp
-                recorder._prune_old_records(conn_b, now=now + 200.0)
-                conn_b.commit()
-                self.assertEqual(len(recorder.get_window_rows(conn_a, 0.0, now + 500.0)), 1)
-                self.assertEqual(len(recorder.get_window_rows(conn_b, 0.0, now + 500.0)), 1)
-            finally:
-                recorder._last_prune_time = orig_prune
-                conn_a.close()
-                conn_b.close()
-
             # 3. run_llm_daemon exits promptly on stop_event and closes SQLite connection
             temp_alerts = os.path.join(tmpdir, "alerts_stop.db")
             stop_ev = threading.Event()
@@ -537,7 +502,6 @@ class TestTimeParserAndSessionGuards(unittest.TestCase):
 
             with patch.object(cognios_as_daemon, "create_connection", return_value=_TrackedConn("l1")), \
                  patch.object(cognios_as_daemon, "get_blackbox_conn", return_value=_TrackedConn("bb")), \
-                 patch.object(cognios_as_daemon, "create_blackbox_table", lambda _c: None), \
                  patch.object(cognios_as_daemon, "create_heartbeat_table", lambda _c: None), \
                  patch.object(cognios_as_daemon, "mark_graceful_shutdown", lambda _c: None), \
                  patch.object(cognios_as_daemon, "full_crash_check", side_effect=RuntimeError("boom")):

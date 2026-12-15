@@ -1027,7 +1027,7 @@ def get_focusos_events():
 
 @_ttl_cache(ttl=2.0)
 def _cached_blackbox_buffer_status(bb_db_path: str, retention_min: int) -> dict:
-    stats = sqlite_queries.fetch_blackbox_buffer_stats(bb_db_path)
+    stats = sqlite_queries.fetch_blackbox_buffer_stats(bb_db_path, retention_min * 60)
     if stats is not None:
         row_count, oldest_ts, newest_ts = stats
         size_kb = round(os.path.getsize(bb_db_path) / 1024, 1)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -10,6 +11,8 @@ import sqlite3
 import time
 
 import pandas as pd
+
+from utils.helpers import to_utc_epoch
 
 
 @contextlib.contextmanager
@@ -336,16 +339,19 @@ def fetch_focusos_events_df(db_path: str) -> pd.DataFrame | None:
         return None
 
 
-def fetch_blackbox_buffer_stats(bb_db_path: str) -> tuple[int, float | None, float | None] | None:
-    """Return `(row_count, oldest_ts, newest_ts)` from `blackbox_telemetry`."""
+def fetch_blackbox_buffer_stats(bb_db_path: str, window_sec: float = 1800.0) -> tuple[int, float | None, float | None] | None:
+    """Return `(row_count, oldest_epoch, newest_epoch)` of the BlackBox replay window in `layer1_sys`."""
     if not bb_db_path or not os.path.exists(bb_db_path):
         return None
     try:
         with open_ro_sqlite(bb_db_path, timeout=1.0) as conn:
-            row_count = int(conn.execute("SELECT count(*) FROM blackbox_telemetry").fetchone()[0])
-            oldest_row = conn.execute("SELECT min(timestamp), max(timestamp) FROM blackbox_telemetry").fetchone()
+            cutoff = datetime.fromtimestamp(time.time() - float(window_sec), tz=timezone.utc).isoformat(timespec="microseconds")
+            row_count = int(conn.execute("SELECT count(*) FROM layer1_sys WHERE timestamp >= ?", (cutoff,)).fetchone()[0])
+            oldest_row = conn.execute(
+                "SELECT min(timestamp), max(timestamp) FROM layer1_sys WHERE timestamp >= ?", (cutoff,)
+            ).fetchone()
         oldest_ts, newest_ts = oldest_row if oldest_row else (None, None)
-        return row_count, oldest_ts, newest_ts
+        return row_count, to_utc_epoch(oldest_ts), to_utc_epoch(newest_ts)
     except Exception:
         return None
 

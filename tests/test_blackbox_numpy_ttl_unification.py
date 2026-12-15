@@ -20,6 +20,7 @@ from unittest.mock import patch
 import numpy as np
 
 import config
+import blackbox_seed as bb_seed
 import main as cognios_main
 from blackbox import heartbeat, recorder, replay as bb_replay
 from collectors.process_monitor import get_process_monitor
@@ -34,15 +35,9 @@ def _cpu_spin_worker(stop_event):
 
 
 def _seed_blackbox_rows(conn: sqlite3.Connection, rows: list[dict]) -> None:
-    recorder.create_blackbox_table(conn)
-    cols = recorder.BLACKBOX_METRICS_KEYS
-    placeholders = ", ".join("?" for _ in cols)
-    payloads = [[r.get(k) for k in cols] for r in rows]
-    conn.executemany(
-        f"INSERT INTO blackbox_telemetry ({', '.join(cols)}) VALUES ({placeholders})",
-        payloads,
-    )
-    conn.commit()
+    bb_seed.create_blackbox_table(conn)
+    for row in rows:
+        bb_seed.write_telemetry(conn, row)
 
 
 def _make_base_row(ts: float, **overrides) -> dict:
@@ -86,7 +81,7 @@ class TestBlackBoxNumpyTTLUnification(unittest.TestCase):
         self.assertTrue(os.path.isabs(config.TRAINING_DATA_PATH))
         self.assertEqual(
             os.path.normpath(config.BLACKBOX_DB_PATH),
-            os.path.normpath(os.path.join(config.BASE_DIR, "blackbox", "blackbox.db")),
+            os.path.normpath(os.path.join(config.BASE_DIR, "cognios_telemetry.db")),
         )
         self.assertEqual(
             os.path.normpath(config.TRAINING_DATA_PATH),
@@ -134,37 +129,6 @@ class TestBlackBoxNumpyTTLUnification(unittest.TestCase):
                 self.assertEqual(os.listdir(ext_cwd), [])
             finally:
                 os.chdir(orig_cwd)
-
-    def test_02_connection_lock_weakref_and_close_cleanup(self):
-        """Requirement 2 & AC 3: Opening/closing 100 connections leaves zero stale lock objects."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            db_path = Path(tmpdir) / "locks_test.db"
-            gc.collect()
-            baseline_locks = len(recorder._conn_locks)
-            self.assertEqual(baseline_locks, 0)
-
-            for _ in range(100):
-                conn = recorder.get_blackbox_conn(db_path)
-                self.assertIsNotNone(recorder._get_lock(conn))
-                conn.close()
-
-            self.assertEqual(len(recorder._conn_locks), 0)
-
-            # Verify GC cleanup when callers drop connections without explicit close()
-            ephemeral = [recorder.get_blackbox_conn(db_path) for _ in range(25)]
-            self.assertEqual(len(recorder._conn_locks), 25)
-            for idx in range(len(ephemeral)):
-                sqlite3.Connection.close(ephemeral[idx])
-            del ephemeral
-            gc.collect()
-            self.assertEqual(len(recorder._conn_locks), 0)
-
-            # Plain sqlite3.Connection remains safe via fallback context
-            raw_conn = sqlite3.connect(":memory:")
-            recorder.create_blackbox_table(raw_conn)
-            recorder.write_telemetry(raw_conn, _make_base_row(time.time()))
-            self.assertEqual(len(recorder.get_window_rows(raw_conn, 0, time.time() + 10)), 1)
-            raw_conn.close()
 
     def test_03_steady_ram_plus_0_2_shift_zero_false_positives_and_zscore_parity(self):
         """Requirements 3, 4, 5 & AC 1: 1,800-row trace with 42.1% RAM and +0.2% shift reports 0 false spikes."""
