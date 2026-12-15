@@ -163,71 +163,55 @@ class TestRuntimeHygiene(unittest.TestCase):
             {check_requirements.get_module_name(d) for d in req_deps},
         )
 
-    def test_04_check_requirements_venv_only_and_missing_manifest_paths(self):
-        """check_requirements reads requirements.txt directly, enforces .venv-only pip, and prints setup guidance."""
+    def test_04_check_requirements_never_installs_and_reports_how_to_fix(self):
+        """ensure_requirements only reports; it never runs pip or any subprocess."""
         with tempfile.TemporaryDirectory() as tmpdir:
             missing_req = os.path.join(tmpdir, "nonexistent_requirements.txt")
-            # No hardcoded fallback list when requirements.txt is missing
             self.assertEqual(check_requirements.parse_requirements(missing_req), [])
 
-            # 1. Missing requirements.txt -> ensure_requirements returns False with setup instructions
+            # 1. Missing requirements.txt -> False with guidance, no subprocess
             buf = io.StringIO()
             with patch.object(check_requirements, "get_requirements_filepath", return_value=missing_req), \
-                 patch("subprocess.run") as mock_run, \
+                 patch("subprocess.run") as mock_run, patch("subprocess.Popen") as mock_popen, \
                  contextlib.redirect_stdout(buf):
-                ok = check_requirements.ensure_requirements(auto_install=True, quiet=False)
+                ok = check_requirements.ensure_requirements(quiet=False)
             self.assertFalse(ok)
             mock_run.assert_not_called()
-            out = buf.getvalue()
-            self.assertIn("venv", out)
-            self.assertIn("pip install -r", out)
+            mock_popen.assert_not_called()
+            self.assertIn("start.sh", buf.getvalue())
 
-            # Create temporary requirements.txt with an absent dummy package
+            # 2. Absent package -> False, names the package, points at start.sh / uv, no pip run
             temp_req = os.path.join(tmpdir, "requirements.txt")
             with open(temp_req, "w", encoding="utf-8") as fh:
                 fh.write("# Test manifest\nnonexistent-cognios-dummy-pkg>=1.0.0\n")
-
-            # 2. Missing .venv when packages are absent -> returns False with setup instructions, zero pip calls
-            buf_no_venv = io.StringIO()
+            buf_missing = io.StringIO()
             with patch.object(check_requirements, "get_requirements_filepath", return_value=temp_req), \
-                 patch.object(check_requirements, "get_venv_python", return_value=None), \
-                 patch("subprocess.run") as mock_run, \
-                 contextlib.redirect_stdout(buf_no_venv):
-                ok_no_venv = check_requirements.ensure_requirements(auto_install=True, quiet=True)
-            self.assertFalse(ok_no_venv)
+                 patch("subprocess.run") as mock_run, patch("subprocess.Popen") as mock_popen, \
+                 contextlib.redirect_stdout(buf_missing):
+                ok_missing = check_requirements.ensure_requirements(quiet=True)
+            self.assertFalse(ok_missing)
             mock_run.assert_not_called()
-            self.assertIn("venv", buf_no_venv.getvalue())
-            self.assertIn("pip install -r", buf_no_venv.getvalue())
+            mock_popen.assert_not_called()
+            self.assertIn("nonexistent-cognios-dummy-pkg", buf_missing.getvalue())
+            self.assertIn("uv sync --frozen", buf_missing.getvalue())
 
-            # 3. auto_install=False when packages are absent -> returns False with setup instructions
-            buf_no_auto = io.StringIO()
-            with patch.object(check_requirements, "get_requirements_filepath", return_value=temp_req), \
-                 patch("subprocess.run") as mock_run, \
-                 contextlib.redirect_stdout(buf_no_auto):
-                ok_no_auto = check_requirements.ensure_requirements(auto_install=False, quiet=False)
-            self.assertFalse(ok_no_auto)
-            mock_run.assert_not_called()
-            self.assertIn("pip install -r", buf_no_auto.getvalue())
-
-            # 4. Present .venv but pip fails with externally-managed-environment -> NO --break-system-packages retry
-            fake_venv_py = os.path.join(tmpdir, ".venv", "bin", "python")
-            failed_proc = MagicMock(returncode=1, stdout="", stderr="error: externally-managed-environment")
-            buf_pep668 = io.StringIO()
-            with patch.object(check_requirements, "get_venv_python", return_value=fake_venv_py), \
-                 patch("subprocess.run", return_value=failed_proc) as mock_run, \
-                 contextlib.redirect_stdout(buf_pep668):
-                ok_pep668 = check_requirements.install_packages(["nonexistent-cognios-dummy-pkg>=1.0.0"])
-            self.assertFalse(ok_pep668)
-            self.assertEqual(mock_run.call_count, 1)
-            called_cmd = mock_run.call_args[0][0]
-            self.assertEqual(called_cmd[0], fake_venv_py)
-            self.assertNotIn("--break-system-packages", called_cmd)
-            self.assertIn("pip install -r", buf_pep668.getvalue())
-
-        # Also assert --break-system-packages does not appear anywhere in check_requirements.py source
+        # 3. No install machinery or non-Linux branches remain in the source
         cr_path = os.path.join(REPO_ROOT, "check_requirements.py")
         with open(cr_path, "r", encoding="utf-8") as fh:
-            self.assertNotIn("--break-system-packages", fh.read())
+            source = fh.read()
+        for banned in ("pip\", \"install", "pip install", "subprocess", "win32", "--break-system-packages", "auto_install"):
+            self.assertNotIn(banned, source)
+
+    def test_04b_main_exits_without_launching_when_requirements_missing(self):
+        import main as main_module
+
+        with patch.object(main_module, "_reexec_in_venv_if_needed"), \
+             patch.object(main_module, "ensure_requirements", return_value=False), \
+             patch("subprocess.Popen") as mock_popen:
+            with self.assertRaises(SystemExit) as ctx:
+                main_module.main()
+        self.assertEqual(ctx.exception.code, 1)
+        mock_popen.assert_not_called()
 
     def test_05_focusos_video_call_is_sudo_free_and_preserves_network_interface_helper(self):
         """focusos.optimisation removes sudo tc / subprocess while preserving VIDEO_CALL nice tuning and telemetry."""

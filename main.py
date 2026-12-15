@@ -15,7 +15,7 @@ from check_requirements import ensure_requirements
 def _get_venv_python():
     """Returns the path to the virtual environment python executable if it exists."""
     candidates = [
-        os.path.join(BASE_DIR, ".venv", "Scripts", "python.exe") if sys.platform == "win32" else os.path.join(BASE_DIR, ".venv", "bin", "python"),
+        os.path.join(BASE_DIR, ".venv", "bin", "python"),
         os.path.expanduser("~/venv/bin/python"),
     ]
     for candidate in candidates:
@@ -53,8 +53,9 @@ def _ensure_environment():
     """
     _reexec_in_venv_if_needed()
 
-    # Check & auto-install missing requirements gracefully
-    ensure_requirements(auto_install=True, quiet=False)
+    # Report missing packages and stop; installing is start.sh / install.sh's job.
+    if not ensure_requirements(quiet=False):
+        raise SystemExit(1)
 
 
 def _daemon_running():

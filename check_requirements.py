@@ -7,7 +7,6 @@ missing modules strictly inside the project's .venv virtual environment.
 
 import sys
 import os
-import subprocess
 import importlib.metadata
 import importlib.util
 
@@ -26,16 +25,6 @@ PACKAGE_TO_MODULE_MAP = {
 def get_base_dir() -> str:
     """Returns the project base directory."""
     return os.path.dirname(os.path.abspath(__file__))
-
-
-def get_venv_python() -> str | None:
-    """Finds project .venv python executable if available."""
-    base_dir = get_base_dir()
-    if sys.platform == "win32":
-        venv_py = os.path.join(base_dir, ".venv", "Scripts", "python.exe")
-    else:
-        venv_py = os.path.join(base_dir, ".venv", "bin", "python")
-    return venv_py if os.path.isfile(venv_py) else None
 
 
 def get_module_name(package_name: str) -> str:
@@ -185,59 +174,19 @@ def check_missing_packages(req_file: str = None) -> list[tuple[str, str]]:
 
 
 def _print_setup_instructions(req_file: str | None = None) -> None:
-    """Print manual .venv creation and dependency installation instructions."""
-    base_dir = get_base_dir()
-    venv_dir = os.path.join(base_dir, ".venv")
-    if sys.platform == "win32":
-        venv_py_cmd = os.path.join(venv_dir, "Scripts", "python.exe")
-        py_cmd = "python"
-    else:
-        venv_py_cmd = os.path.join(venv_dir, "bin", "python")
-        py_cmd = "python3"
-    manifest_path = req_file or get_requirements_filepath()
+    """Tell the user how to install dependencies; this module never installs anything."""
     print(
-        "\n[!] CogniOS requires a dedicated .venv environment with requirements.txt installed.\n"
-        "    Set up the virtual environment manually:\n"
-        f"      {py_cmd} -m venv {venv_dir}\n"
-        f"      {venv_py_cmd} -m pip install -r {manifest_path}"
+        "\n[!] Dependencies are missing. Install them, then run again:\n"
+        f"      {get_base_dir()}/start.sh        (creates .venv and installs requirements)\n"
+        "      or: uv sync --frozen"
     )
 
 
-def install_packages(packages: list[str]) -> bool:
-    """Install missing packages strictly inside the project's .venv environment."""
-    if not packages:
-        return True
+def ensure_requirements(quiet: bool = False) -> bool:
+    """Check requirements.txt against the current environment. Never installs anything.
 
-    venv_py = get_venv_python()
-    if not venv_py:
-        print("[!] Dedicated .venv virtual environment not found; refusing to modify system Python packages.")
-        _print_setup_instructions()
-        return False
-
-    print(f"\n[CogniOS Dependency Manager] Installing missing package(s): {', '.join(packages)}...")
-    print(f"[i] Using .venv Python executable: {venv_py}")
-
-    cmd = [venv_py, "-m", "pip", "install"] + packages
-
-    try:
-        process = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        if process.returncode == 0:
-            print(f"[✔] Successfully installed: {', '.join(packages)}")
-            return True
-
-        print(f"[!] Warning: .venv pip installation failed:\n{process.stderr}")
-        _print_setup_instructions()
-        return False
-    except Exception as e:
-        print(f"[!] Error executing pip install: {e}")
-        _print_setup_instructions()
-        return False
-
-
-def ensure_requirements(auto_install: bool = True, quiet: bool = False) -> bool:
-    """
-    Main entry point: Checks dependencies against requirements.txt and installs
-    missing packages into .venv when available.
+    Returns True when every requirement is satisfied. Installing dependencies is the
+    job of start.sh / install.sh (or `uv sync --frozen`), not of a normal launch.
     """
     req_file = get_requirements_filepath()
     if not os.path.isfile(req_file):
@@ -252,29 +201,11 @@ def ensure_requirements(auto_install: bool = True, quiet: bool = False) -> bool:
             print("[✔] CogniOS Dependency Check: All required modules are installed and available.")
         return True
 
-    missing_pkgs = [pkg for req, pkg in missing_items]
-    missing_specs = [req for req, pkg in missing_items]
-
-    if not quiet:
-        print("\n" + "=" * 60)
-        print("🔍 CogniOS Dependency Checker")
-        print("=" * 60)
-        print(f"Missing modules detected ({len(missing_pkgs)}): {', '.join(missing_pkgs)}")
-
-    if auto_install:
-        if not quiet:
-            print("📦 Attempting installation in .venv...")
-        return install_packages(missing_specs)
-
-    print("\n[!] Auto-install disabled while required modules are missing.")
+    missing_pkgs = [pkg for _req, pkg in missing_items]
+    print(f"[!] Missing or outdated packages ({len(missing_pkgs)}): {', '.join(missing_pkgs)}")
     _print_setup_instructions(req_file)
     return False
 
 
 if __name__ == "__main__":
-    print("Executing CogniOS Requirements Checker & Auto-Installer...")
-    success = ensure_requirements(auto_install=True, quiet=False)
-    if success:
-        print("\n🎉 All requirements verified!")
-    else:
-        print("\n⚠️ Requirements check completed with warnings.")
+    raise SystemExit(0 if ensure_requirements() else 1)
