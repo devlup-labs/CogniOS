@@ -100,12 +100,6 @@ def _daemon_running():
 def main(ui_mode="browser"):
     _ensure_environment()
 
-    if ui_mode == "desktop":
-        from dashboard.desktop import desktop_ui_missing_message, is_desktop_ui_available
-
-        if not is_desktop_ui_available():
-            raise SystemExit(f"[!] {desktop_ui_missing_message()}")
-
     print("\n=======================================================")
     print(" Starting CogniOS System...")
     print(f" Python Environment: {sys.executable}")
@@ -135,25 +129,17 @@ def main(ui_mode="browser"):
 
     print("\n=======================================================")
     print("All systems are running!")
-    print(f"Opening dashboard in {ui_mode} mode...")
+    print("Opening dashboard in browser...")
     print(f" Dashboard logs : tail -f '{dashboard_log_path}'")
     print("=======================================================\n")
     print("Press Ctrl+C to stop all services.")
 
     try:
-        if ui_mode == "browser":
-            if not webbrowser.open("http://127.0.0.1:8501", new=2):
-                raise RuntimeError("Could not open the dashboard in a browser.")
-            while True:
-                time.sleep(1)
-        else:
-            from dashboard.desktop import run_dashboard
-
-            try:
-                run_dashboard()
-            except RuntimeError as exc:
-                print(f"[!] {exc}", file=sys.stderr)
-                raise SystemExit(1) from exc
+        print("Dashboard: http://127.0.0.1:8501")
+        if not webbrowser.open("http://127.0.0.1:8501", new=2):
+            print("Could not open a browser; open the URL above manually.")
+        while True:
+            time.sleep(1)
     except KeyboardInterrupt:
         print("\nStopping CogniOS System...")
     finally:
@@ -179,7 +165,7 @@ def run_profile_overhead(seconds: float = 15.0) -> int:
 def build_arg_parser() -> argparse.ArgumentParser:
     """Build the CLI argument parser for CogniOS launcher entry points."""
     parser = argparse.ArgumentParser()
-    parser.add_argument("--ui", choices=("browser", "desktop"), default="browser")
+    parser.add_argument("--ui", choices=("browser",), default="browser")
     parser.add_argument(
         "--profile-overhead",
         action="store_true",

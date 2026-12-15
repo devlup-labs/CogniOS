@@ -14,7 +14,6 @@ import importlib.util
 PACKAGE_TO_MODULE_MAP = {
     "scikit-learn": "sklearn",
     "python-dotenv": "dotenv",
-    "pyside6": "PySide6",
     "google-genai": "google.genai",
     "pyyaml": "yaml",
     "pillow": "PIL",

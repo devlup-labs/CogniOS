@@ -209,7 +209,7 @@ verify_rust_kernel() {
 
 usage() {
     printf '%s\n' \
-        'Usage: cognios [--ui desktop|browser | --profile-overhead]' \
+        'Usage: cognios [--profile-overhead]' \
         '       cognios start|stop|restart|status|logs|profile|update|upgrade|uninstall [--purge]'
 }
 case "${1:-}" in

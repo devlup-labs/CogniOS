@@ -54,7 +54,7 @@ graph TD
     end
 
     subgraph UILayer[User Interface]
-        DASH["Dashboard (browser & PySide6 desktop)"]
+        DASH["Dashboard (browser)"]
     end
 
     PROC --> COL
@@ -127,10 +127,9 @@ CogniOS/
 │   ├── cpu_topology.py         # CPU core/thread topology inspection
 │   ├── process_monitor.py      # Top-process snapshot helper
 │   └── system_cpu.py           # Aggregate CPU utilization helper
-├── dashboard/                  # Streamlit + Plotly UI and PySide6 desktop shell
+├── dashboard/                  # Streamlit + Plotly UI
 │   ├── app.py                  # Main entry point, responsive CSS, sidebar & modal dialogs
 │   ├── data_provider.py        # Non-blocking SQLite data layer & Z-score/forensic builders
-│   ├── desktop.py              # Native PySide6 (QWebEngineView) desktop application wrapper
 │   └── views/                  # Modular dashboard tabs
 │       ├── system_overview.py  # System Overview tab
 │       ├── os_doctor_view.py   # OS Doctor AI tab
@@ -161,7 +160,7 @@ CogniOS/
 ├── utils/                      # Shared process and system helpers
 ├── tests/                      # Automated unit & code-health test suite
 ├── cognios_as_daemon.py        # Concurrent background daemon orchestrating worker threads
-├── main.py                     # Unified launcher (--ui desktop | --ui browser | --profile-overhead)
+├── main.py                     # Unified launcher (--profile-overhead)
 ├── overhead.py                 # CLI latency & memory overhead profiler for OS Doctor & FocusOS
 ├── check_requirements.py       # Startup environment & dependency verifier
 ├── logging_utils.py            # Rotating structured logger setup
@@ -210,7 +209,6 @@ sudo bash install.sh
 ```bash
 cognios                    # Launch the dashboard in your default browser
 cognios --ui browser       # Explicitly open the dashboard in your browser
-cognios --ui desktop       # Launch optional PySide6 desktop shell (`pip install ".[desktop]"`)
 cognios profile            # Benchmark OS Doctor startup & per-tick latency overhead
 cognios start              # Start the background daemon service
 cognios stop               # Stop the background daemon service
@@ -267,8 +265,6 @@ PYTHONPATH="$PWD" .venv/bin/python -c \
 
 # Terminal 2: Launch the UI (opens in default web browser)
 .venv/bin/python main.py --ui browser
-# Or launch the optional native Qt desktop shell (requires: pip install ".[desktop]"):
-.venv/bin/python main.py --ui desktop
 # Or benchmark OS Doctor latency and memory overhead from the CLI:
 .venv/bin/python main.py --profile-overhead
 ```

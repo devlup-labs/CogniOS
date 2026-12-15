@@ -12,6 +12,5 @@ requests>=2.31.0
 python-dotenv>=1.0.0
 
 # Visualization & Dashboard
-# Optional native Qt desktop wrapper (--ui desktop): pip install ".[desktop]" (PySide6>=6.7.0)
 streamlit>=1.35.0
 plotly>=5.20.0
