@@ -525,11 +525,6 @@ class TestBlackBoxNumpyTTLUnification(unittest.TestCase):
                 patch.object(config, "RULE_PERSISTENCE_COUNT", 3),
                 patch("collectors.layer1_system.collect_layer1_metrics", side_effect=_fake_collect_layer1),
                 patch.object(dp, "get_top_processes_list", side_effect=lambda limit=20: [dict(p) for p in fake_procs]),
-                patch.object(
-                    dp,
-                    "_cached_predict_live_workload",
-                    return_value={"ml_workload": "CODING", "ml_confidence": 0.0},
-                ),
                 patch.object(dp, "get_active_simulation", return_value=None),
             ):
                 dp.clear_dashboard_caches()

@@ -104,19 +104,8 @@ class DaemonRingBufferTests(unittest.TestCase):
         self.assertEqual(len(final), max_rows)
         self.assertEqual(len(final["id"].unique()), max_rows)
 
-    def test_04_warm_daemon_focusos_path_passes_memory_frame(self):
-        ring = cognios_as_daemon.FocusWindowRingBuffer(max_layer1=40, max_layer2=10)
-        for index in range(5):
-            ring.append_layer1(_layer1_row(index))
-
+    def test_04_rule_engine_loop_updates_state_without_any_ml_inference(self):
         stop_event = threading.Event()
-
-        def predict_once(*, window_df=None):
-            self.assertIsNotNone(window_df)
-            self.assertEqual(len(window_df), 5)
-            stop_event.set()
-            return {"is_valid": False}
-
         state = {
             "workload": "IDLE", "state": "OBSERVING", "cpu_attribution": 0.0,
             "ram_attribution": 0.0, "score": 0.0, "top_process": "",
@@ -124,7 +113,12 @@ class DaemonRingBufferTests(unittest.TestCase):
         }
         state_manager = MagicMock()
         state_manager.get_persistence_ratios.return_value = {}
-        state_manager.update.return_value = state
+
+        def update_once(*args, **kwargs):
+            stop_event.set()
+            return state
+
+        state_manager.update.side_effect = update_once
         connection = MagicMock()
         process_publisher = MagicMock()
         process_publisher.is_running.return_value = False
@@ -134,19 +128,20 @@ class DaemonRingBufferTests(unittest.TestCase):
              patch.object(cognios_as_daemon.db, "create_connection", return_value=connection), \
              patch.object(cognios_as_daemon.db, "init_workload_events_table"), \
              patch.object(cognios_as_daemon.db, "init_optimization_events_table"), \
-             patch.object(cognios_as_daemon.db, "write_workload_event"), \
+             patch.object(cognios_as_daemon.db, "write_workload_event") as write_event, \
              patch.object(cognios_as_daemon, "get_process_publisher", return_value=process_publisher), \
              patch.object(cognios_as_daemon, "get_process_monitor") as process_monitor, \
              patch.object(cognios_as_daemon, "get_latest_metrics", return_value=_layer1_row(4)), \
-             patch.object(cognios_as_daemon, "predict_live_workload", side_effect=predict_once) as predict, \
              patch.object(cognios_as_daemon, "evaluate", return_value={}):
             process_monitor.return_value.sample.return_value = []
-            cognios_as_daemon.run_rule_engine_loop(
-                stop_event, eval_interval=0.001, ring_buffer=ring
-            )
+            cognios_as_daemon.run_rule_engine_loop(stop_event, eval_interval=0.001)
 
-        predict.assert_called_once()
-        self.assertIn("window_df", predict.call_args.kwargs)
+        state_manager.update.assert_called_once()
+        self.assertNotIn("ml_inference", state_manager.update.call_args.kwargs)
+        self.assertNotIn("predict_live_workload", vars(cognios_as_daemon))
+        write_event.assert_called_once()
+        # No ML columns are passed any more: conn + 11 workload fields.
+        self.assertEqual(len(write_event.call_args.args), 12)
 
     def test_05_warm_os_doctor_frames_do_not_call_sqlite_pipeline(self):
         from os_doctor import featuring

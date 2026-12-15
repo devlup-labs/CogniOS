@@ -360,9 +360,6 @@ class TestFocusOS7ClassRust(unittest.TestCase):
                     "ffmpeg",
                     json.dumps(["ffmpeg (PID 4200) — CPU: 84%, RAM: 920 MB"]),
                     4,
-                    0.99,
-                    "GAMING",
-                    json.dumps(live_res["probabilities"]),
                 )
 
                 # Verify OS Doctor consumer reads 7-class workload_events cleanly without consumer changes
@@ -380,7 +377,6 @@ class TestFocusOS7ClassRust(unittest.TestCase):
                     assert state_snap["state"] == "OPTIMIZED"
                     assert state_snap["workload"] == "MEDIA_PROCESSING"
                     assert abs(state_snap["score"] - 0.78) < 1e-6
-                    assert state_snap["ml_workload"] == "GAMING"
             finally:
                 conn.close()
                 close_cached_read_connections()
@@ -759,21 +755,11 @@ else:
                     captured_targets.append(list(state_dict["target_pids"]))
                     return [{"pid": pid, "action": "nice"} for pid in state_dict["target_pids"]]
 
-                ml_pred = {
-                    "is_valid": True,
-                    "workload": expected_wl,
-                    "confidence": 0.94,
-                    "probabilities": {
-                        cls: (0.94 if cls == expected_wl else 0.01)
-                        for cls in SEVEN_CLASSES
-                    },
-                }
-
                 state_out = None
                 for _tick in range(3):
                     pers = sm.get_persistence_ratios()
                     scores = evaluate(procs, sys_metrics, persistence_ratios=pers)
-                    state_out = sm.update(scores, sys_metrics, ml_inference=ml_pred)
+                    state_out = sm.update(scores, sys_metrics)
                     if state_out["state"] == WorkloadState.CONFIRMED:
                         policy = get_policy(state_out["workload"])
                         _fake_apply(policy, state_out, None)

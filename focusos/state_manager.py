@@ -62,9 +62,6 @@ class WorkloadStateManager:
             "top_process": "N/A",
             "evidence": [],
             "target_pids": [],
-            "ml_confidence": 0.0,
-            "ml_workload": "IDLE",
-            "ml_probabilities": {},
             "score_source": "Rule Engine",
         }
 
@@ -110,8 +107,8 @@ class WorkloadStateManager:
                 pids.append(pid)
         return pids
 
-    def update(self, evaluation_scores: dict, system_metrics: dict, ml_inference: dict = None) -> dict:
-        """Updates temporal state with the latest rule engine and 7-class ML evaluation snapshot."""
+    def update(self, evaluation_scores: dict, system_metrics: dict) -> dict:
+        """Updates temporal state with the latest deterministic rule engine evaluation."""
         self._sync_live_config()
         now = time.time()
         system_cpu = float(system_metrics.get("cpu_usage_percent", 0.0))
@@ -119,24 +116,6 @@ class WorkloadStateManager:
         attribution_threshold = float(getattr(config, "RULE_ATTRIBUTION_THRESHOLD", 0.40))
         min_evidence_score = float(getattr(config, "RULE_MIN_EVIDENCE_SCORE", 1.5))
         contention_threshold = float(getattr(config, "RULE_SYSTEM_CPU_CONTENTION", 35.0))
-
-        # Parse 7-class ML inference if provided
-        ml_workload = None
-        ml_conf = 0.0
-        ml_valid = False
-        prev_ml_conf = self.latest_metrics.get("ml_confidence", 0.0)
-        prev_ml_workload = self.latest_metrics.get("ml_workload", "IDLE")
-        prev_ml_probs = self.latest_metrics.get("ml_probabilities", {})
-        if ml_inference and ml_inference.get("is_valid"):
-            ml_workload = _normalize_wl(ml_inference.get("workload", "IDLE"))
-            ml_conf = float(ml_inference.get("confidence", 0.0))
-            ml_valid = True
-            prev_ml_conf = ml_conf
-            prev_ml_workload = ml_workload
-            prev_ml_probs = ml_inference.get("probabilities", {})
-            self.latest_metrics["ml_confidence"] = ml_conf
-            self.latest_metrics["ml_workload"] = ml_workload
-            self.latest_metrics["ml_probabilities"] = prev_ml_probs
 
         # Record active buckets in 8-cycle rolling window and compute persistence_ratio
         active_now: set[str] = {
@@ -165,8 +144,8 @@ class WorkloadStateManager:
             )
             scored_buckets[bucket] = data
 
-        # ML is advisory telemetry only. Deterministic process attribution exclusively
-        # controls persistence, IDLE detection, state transitions, and scheduling.
+        # Deterministic process attribution exclusively controls persistence,
+        # IDLE detection, state transitions, and scheduling.
         has_active_workload = any(
             res.get("qualified") and (res.get("process_count", 0) > 0 or res.get("score", 0.0) > 0.05)
             for res in scored_buckets.values()
@@ -189,11 +168,7 @@ class WorkloadStateManager:
                 "score": idle_score,
                 "score_source": "Rule Engine",
                 "top_process": "N/A",
-                "evidence": (
-                    [f"XGBoost Advisory: {ml_workload} ({ml_conf * 100:.1f}% confidence) — telemetry only; no scheduling effect"]
-                    if ml_valid and ml_conf > 0.0
-                    else []
-                ),
+                "evidence": [],
                 "target_pids": [],
             })
             self.history.append({"workload": "IDLE", "score": idle_score})
@@ -221,10 +196,6 @@ class WorkloadStateManager:
         self.history.append({"workload": candidate_workload, "score": score_to_use})
 
         evidence_items = []
-        if ml_valid and ml_conf > 0.0:
-            evidence_items.append(
-                f"XGBoost Advisory: {ml_workload} ({ml_conf * 100:.1f}% confidence) — telemetry only; no scheduling effect"
-            )
 
         pid_filter_bucket = candidate_workload
         target_pids = self._filter_bucket_pids(pid_filter_bucket, winning_res)
@@ -260,9 +231,6 @@ class WorkloadStateManager:
                 "top_process": top_proc_name,
                 "evidence": evidence_items,
                 "target_pids": target_pids,
-                "ml_confidence": prev_ml_conf,
-                "ml_workload": prev_ml_workload,
-                "ml_probabilities": prev_ml_probs,
             }
         else:
             self.latest_metrics = {
@@ -274,9 +242,6 @@ class WorkloadStateManager:
                 "top_process": "system",
                 "evidence": evidence_items,
                 "target_pids": target_pids,
-                "ml_confidence": prev_ml_conf,
-                "ml_workload": prev_ml_workload,
-                "ml_probabilities": prev_ml_probs,
             }
 
         # Track consecutive occurrences of the top workload
@@ -331,9 +296,6 @@ class WorkloadStateManager:
             "top_process": self.latest_metrics.get("top_process", "N/A"),
             "evidence": self.latest_metrics.get("evidence", []),
             "target_pids": self.latest_metrics.get("target_pids", []),
-            "ml_confidence": self.latest_metrics.get("ml_confidence", 0.0),
-            "ml_workload": self.latest_metrics.get("ml_workload", "IDLE"),
-            "ml_probabilities": self.latest_metrics.get("ml_probabilities", {}),
         }
 
 

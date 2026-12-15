@@ -190,8 +190,8 @@ class TestRuleEngine(unittest.TestCase):
         st3 = sm.update(eval_browse, sys_metrics)
         self.assertEqual(st3["state"], WorkloadState.CONFIRMED)
 
-    def test_10_noisy_gaming_and_video_call_ml_overrides_blocked(self):
-        """Ungrounded XGBoost GAMING/VIDEO_CALL predictions cannot hijack coding, compiling, or idle-tab sessions."""
+    def test_10_rules_keep_coding_compiling_and_idle_tab_sessions_stable(self):
+        """Deterministic rules classify coding, compiling, and idle-tab sessions without promoting GAMING/VIDEO_CALL."""
         from focusos.rules.rule_engine import evaluate
 
         sm = WorkloadStateManager(persistence_count=2)
@@ -201,11 +201,10 @@ class TestRuleEngine(unittest.TestCase):
         ]
         coding_sys = {"cpu_usage_percent": 18.0, "memory_used": 8192.0, "core_count": 8, "net_rate_mb_s": 0.02, "udp_tcp_ratio": 0.10}
         coding_scores = evaluate(coding_procs, coding_sys)
-        noisy_gaming_ml = {"is_valid": True, "workload": "GAMING", "confidence": 0.86, "probabilities": {"GAMING": 0.86}}
-        st_gaming = sm.update(coding_scores, coding_sys, ml_inference=noisy_gaming_ml)
+        st_gaming = sm.update(coding_scores, coding_sys)
         self.assertNotEqual(st_gaming["workload"], "GAMING")
 
-        # Active compiler build with low rule score (< 0.30) and noisy VIDEO_CALL ML (missing PSI) stays COMPILATION
+        # Active compiler build with low rule score (< 0.30) stays COMPILATION
         sm_comp = WorkloadStateManager(persistence_count=2)
         comp_eval = {
             "COMPILATION": {
@@ -225,8 +224,7 @@ class TestRuleEngine(unittest.TestCase):
                 "matched_processes": [{"pid": 302, "name": "chrome", "cpu_percent": 0.5, "memory_rss_mb": 200.0}],
             },
         }
-        noisy_vc_ml = {"is_valid": True, "workload": "VIDEO_CALL", "confidence": 0.90, "probabilities": {"VIDEO_CALL": 0.90}}
-        st_comp = sm_comp.update(comp_eval, {"cpu_usage_percent": 28.0, "net_rate_mb_s": 0.03, "udp_tcp_ratio": 0.12}, ml_inference=noisy_vc_ml)
+        st_comp = sm_comp.update(comp_eval, {"cpu_usage_percent": 28.0, "net_rate_mb_s": 0.03, "udp_tcp_ratio": 0.12})
         self.assertEqual(st_comp["workload"], "COMPILATION")
 
         # Quiet idle browser tab (CPU attr 1%, negligible net/UDP) is not promoted from BROWSING to VIDEO_CALL
@@ -241,11 +239,11 @@ class TestRuleEngine(unittest.TestCase):
                 "matched_processes": [{"pid": 401, "name": "chrome", "cpu_percent": 0.5, "memory_rss_mb": 500.0}],
             }
         }
-        st_browse = sm_browse.update(quiet_browse_eval, {"cpu_usage_percent": 22.0, "net_rate_mb_s": 0.02, "udp_tcp_ratio": 0.10}, ml_inference=noisy_vc_ml)
+        st_browse = sm_browse.update(quiet_browse_eval, {"cpu_usage_percent": 22.0, "net_rate_mb_s": 0.02, "udp_tcp_ratio": 0.10})
         self.assertEqual(st_browse["workload"], "BROWSING")
 
-    def test_11_ml_is_strictly_advisory_for_all_deterministic_state(self):
-        """Adversarial ML telemetry cannot change persistence, state, scores, or target PIDs."""
+    def test_11_state_is_fully_deterministic_and_native_call_is_video_call(self):
+        """Identical inputs give identical state; a native call process is classified VIDEO_CALL."""
         cases = [
             ("IDLE", {}, {"cpu_usage_percent": 4.0}),
             ("UNKNOWN", {}, {"cpu_usage_percent": 80.0}),
@@ -296,31 +294,20 @@ class TestRuleEngine(unittest.TestCase):
 
         for expected_workload, scores, metrics in cases:
             with self.subTest(expected_workload=expected_workload):
-                baseline_manager = WorkloadStateManager(persistence_count=2)
-                advisory_manager = WorkloadStateManager(persistence_count=2)
-                baseline = baseline_manager.update(scores, metrics)
-                advisory = advisory_manager.update(
-                    scores,
-                    metrics,
-                    ml_inference={
-                        "is_valid": True,
-                        "workload": "VIDEO_CALL" if expected_workload != "VIDEO_CALL" else "GAMING",
-                        "confidence": 0.99,
-                        "probabilities": {"VIDEO_CALL": 0.99, "GAMING": 0.01},
-                    },
-                )
+                first_manager = WorkloadStateManager(persistence_count=2)
+                second_manager = WorkloadStateManager(persistence_count=2)
+                first = first_manager.update(scores, metrics)
+                second = second_manager.update(scores, metrics)
 
-                self.assertEqual(advisory["workload"], expected_workload)
+                self.assertEqual(first["workload"], expected_workload)
                 self.assertEqual(
-                    {field: advisory[field] for field in decision_fields},
-                    {field: baseline[field] for field in decision_fields},
+                    {field: first[field] for field in decision_fields},
+                    {field: second[field] for field in decision_fields},
                 )
-                self.assertEqual(advisory_manager.get_persistence_ratios(), baseline_manager.get_persistence_ratios())
-                self.assertEqual(advisory["score_source"], "Rule Engine")
-                self.assertEqual(advisory["ml_confidence"], 0.99)
-                self.assertTrue(any("telemetry only; no scheduling effect" in item for item in advisory["evidence"]))
+                self.assertEqual(first_manager.get_persistence_ratios(), second_manager.get_persistence_ratios())
+                self.assertEqual(first["score_source"], "Rule Engine")
 
-        # A native call process remains deterministically classifiable without ML.
+        # A native call process is deterministically classifiable.
         native_scores = evaluate(
             [{"pid": 703, "name": "zoom", "cpu_percent": 45.0, "memory_rss_mb": 350.0}],
             {"cpu_usage_percent": 60.0, "memory_used": 4096.0, "core_count": 1},
@@ -328,12 +315,6 @@ class TestRuleEngine(unittest.TestCase):
         native_state = WorkloadStateManager(persistence_count=2).update(
             native_scores,
             {"cpu_usage_percent": 60.0},
-            ml_inference={
-                "is_valid": True,
-                "workload": "GAMING",
-                "confidence": 0.99,
-                "probabilities": {"GAMING": 0.99},
-            },
         )
         self.assertEqual(native_state["workload"], "VIDEO_CALL")
         self.assertEqual(native_state["target_pids"], [703])

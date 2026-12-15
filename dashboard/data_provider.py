@@ -834,12 +834,6 @@ def get_focusos_detected_workload():
     }
 
 
-@_ttl_cache(ttl=2.0)
-def _cached_predict_live_workload(db_path: str) -> dict:
-    from focusos.models.classifier import predict_live_workload
-    return predict_live_workload(db_path=db_path)
-
-
 def _get_throttled_fallback_layer1_metrics() -> dict:
     """Throttles blocking `collect_layer1_metrics()` calls across 1s offline fallback ticks."""
     from collectors import layer1_system
@@ -908,8 +902,6 @@ def get_latest_focusos_state():
                 "top_process": row_dict.get("top_process", "system"),
                 "evidence": evidence,
                 "consecutive_cycles": int(row_dict.get("persistence") or 0),
-                "ml_confidence": float(row_dict.get("ml_confidence") or 0.0),
-                "ml_workload": row_dict.get("ml_workload", "IDLE"),
             }
 
     # If no recent row in DB, evaluate live telemetry on the fly (Daemon offline mode)
@@ -920,7 +912,6 @@ def get_latest_focusos_state():
         if _fallback_state_manager is None:
             _fallback_state_manager = WorkloadStateManager()
 
-        ml_result = _cached_predict_live_workload(telem_db_path)
         sys_metrics = _get_throttled_fallback_layer1_metrics()
 
         sys_metrics_norm = dict(sys_metrics)
@@ -938,7 +929,7 @@ def get_latest_focusos_state():
             sys_metrics_norm,
             persistence_ratios=_fallback_state_manager.get_persistence_ratios(),
         )
-        state = _fallback_state_manager.update(scores, sys_metrics_norm, ml_inference=ml_result)
+        state = _fallback_state_manager.update(scores, sys_metrics_norm)
 
         return {
             "workload": state["workload"],
@@ -951,8 +942,6 @@ def get_latest_focusos_state():
             "top_process": state["top_process"],
             "evidence": state["evidence"],
             "consecutive_cycles": state["consecutive_cycles"],
-            "ml_confidence": state.get("ml_confidence", 0.0),
-            "ml_workload": state.get("ml_workload", "IDLE"),
         }
     except Exception as e:
         print(f"[get_latest_focusos_state] fallback live evaluation error: {e}")

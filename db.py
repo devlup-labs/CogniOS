@@ -375,15 +375,17 @@ def init_workload_events_table(conn):
     conn.commit()
 
 
-def write_workload_event(conn, timestamp, workload, state, cpu_attribution, ram_attribution, workload_score, system_cpu, system_memory, top_process, evidence_json, persistence, ml_confidence=0.0, ml_workload="IDLE", ml_probabilities="{}"):
-    """Writes a workload evaluation snapshot to workload_events."""
+def write_workload_event(conn, timestamp, workload, state, cpu_attribution, ram_attribution, workload_score, system_cpu, system_memory, top_process, evidence_json, persistence):
+    """Writes a workload evaluation snapshot to workload_events.
+
+    The legacy ml_* columns stay in the schema (NULL) so existing databases keep opening.
+    """
     conn.execute("""
         INSERT INTO workload_events (
             timestamp, workload, state, cpu_attribution, ram_attribution,
-            workload_score, system_cpu, system_memory, top_process, evidence_json, persistence,
-            ml_confidence, ml_workload, ml_probabilities
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    """, (timestamp, workload, state, cpu_attribution, ram_attribution, workload_score, system_cpu, system_memory, top_process, evidence_json, persistence, ml_confidence, ml_workload, ml_probabilities))
+            workload_score, system_cpu, system_memory, top_process, evidence_json, persistence
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """, (timestamp, workload, state, cpu_attribution, ram_attribution, workload_score, system_cpu, system_memory, top_process, evidence_json, persistence))
     conn.commit()
 
 

@@ -479,7 +479,6 @@ class TestUnifiedProcessPublisher(unittest.TestCase):
                      patch.object(cognios_as_daemon, "notify", lambda *_a, **_k: None), \
                      patch.object(cognios_as_daemon, "notify_critical", lambda *_a, **_k: None), \
                      patch.object(cognios_as_daemon, "apply_policy", return_value=[]), \
-                     patch.object(cognios_as_daemon, "predict_live_workload", return_value={"is_valid": False}), \
                      patch("psutil.process_iter", side_effect=counting_process_iter):
 
                     pub.start(stop_event)
@@ -616,7 +615,6 @@ class TestUnifiedProcessPublisher(unittest.TestCase):
                 temp_db = os.path.join(tmpdir, "rule_cadence.db")
                 with patch.object(cognios_as_daemon, "DB_PATH", temp_db), \
                      patch.object(cognios_as_daemon, "evaluate", side_effect=spy_evaluate), \
-                     patch.object(cognios_as_daemon, "predict_live_workload", return_value={"is_valid": False}), \
                      patch.object(cognios_as_daemon, "apply_policy", return_value=[]), \
                      patch.object(cognios_as_daemon, "notify", lambda *_a, **_k: None):
 

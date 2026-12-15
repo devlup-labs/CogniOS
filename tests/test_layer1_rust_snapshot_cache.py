@@ -423,7 +423,6 @@ class TestLayer1RustSnapshotCache(unittest.TestCase):
                      "collect_layer1_metrics",
                      side_effect=AssertionError("Loop 3 must not run redundant collect_layer1_metrics sweep"),
                  ), \
-                 patch.object(cognios_as_daemon, "predict_live_workload", return_value={"is_valid": False}), \
                  patch.object(cognios_as_daemon, "evaluate", side_effect=spy_evaluate), \
                  patch.object(cognios_as_daemon, "apply_policy", return_value=[]), \
                  patch.object(cognios_as_daemon, "notify", lambda *_a, **_k: None):

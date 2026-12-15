@@ -475,7 +475,7 @@ class TestTimeParserAndSessionGuards(unittest.TestCase):
             stale_pred = predict_live_workload(db_path=stale_db)
             self.assertFalse(stale_pred["is_valid"])
 
-            # C. Live WorkloadStateManager state remains completely intact when ML telemetry is stale
+            # C. Live WorkloadStateManager state is driven purely by deterministic attribution
             sm = WorkloadStateManager(persistence_count=2)
             coding_eval = {
                 "CODING": {
@@ -487,22 +487,14 @@ class TestTimeParserAndSessionGuards(unittest.TestCase):
                     "matched_processes": [{"pid": 501, "name": "code", "cpu_percent": 35.0, "memory_rss_mb": 450.0}],
                 }
             }
-            valid_ml_seed = {
-                "workload": "CODING",
-                "confidence": 0.88,
-                "probabilities": {"coding": 0.88, "idle": 0.04, "browsing": 0.05, "video_call": 0.03},
-                "is_valid": True,
-            }
-            sm.update(coding_eval, {"cpu_usage_percent": 45.0}, ml_inference=valid_ml_seed)
-            confirmed = sm.update(coding_eval, {"cpu_usage_percent": 45.0}, ml_inference=stale_pred)
+            sm.update(coding_eval, {"cpu_usage_percent": 45.0})
+            confirmed = sm.update(coding_eval, {"cpu_usage_percent": 45.0})
             self.assertEqual(confirmed["state"], WorkloadState.CONFIRMED)
             self.assertEqual(confirmed["workload"], "CODING")
-            self.assertEqual(confirmed["ml_workload"], "CODING")
-            self.assertAlmostEqual(confirmed["ml_confidence"], 0.88, places=4)
 
             # Unattributed background task (rsync) is NOT overridden to stale VIDEO_CALL
             sm_unattributed = WorkloadStateManager(persistence_count=2)
-            unattributed_state = sm_unattributed.update({}, {"cpu_usage_percent": 42.0}, ml_inference=stale_pred)
+            unattributed_state = sm_unattributed.update({}, {"cpu_usage_percent": 42.0})
             self.assertNotEqual(unattributed_state["workload"], "VIDEO_CALL")
 
             # D. Offline dashboard fallback rejects stale layer1_sys window (>15s)
@@ -515,7 +507,6 @@ class TestTimeParserAndSessionGuards(unittest.TestCase):
                 dash_state = dp.get_latest_focusos_state()
 
             self.assertNotEqual(dash_state["workload"], "VIDEO_CALL")
-            self.assertEqual(dash_state.get("ml_confidence", 0.0), 0.0)
 
     def test_07_suspend_gap_and_reboot_counter_rollback_truncation(self):
         """Simulated 2-hour suspend and reboot counter resets drop pre-gap rows and require >=5 post-gap rows."""

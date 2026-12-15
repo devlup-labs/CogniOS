@@ -46,7 +46,6 @@ from focusos.rules.rule_engine import evaluate
 from focusos.state_manager import WorkloadStateManager, WorkloadState
 from focusos.policy import get_policy
 from focusos.optimisation import apply_policy, restore_workload_state
-from focusos.models.classifier import predict_live_workload
 
 
 class FocusWindowRingBuffer:
@@ -431,7 +430,7 @@ def run_layer2_loop(
         logger.info("Layer 2 thread exited.")
 
 
-def run_rule_engine_loop(stop_event, publisher=None, eval_interval: float = 2.0, ring_buffer=None):
+def run_rule_engine_loop(stop_event, publisher=None, eval_interval: float = 2.0):
     logger = get_layer_logger("focusos")
     logger.info("Starting FocusOS Deterministic Rule Engine loop.")
     
@@ -503,26 +502,13 @@ def run_rule_engine_loop(stop_event, publisher=None, eval_interval: float = 2.0,
                 mem_bytes = sys_metrics_norm.get("memory_used", 0)
                 sys_metrics_norm["memory_used"] = float(mem_bytes) / (1024 * 1024) if mem_bytes > 1024 else float(mem_bytes)
 
-                # Use the daemon-owned memory window once warm; SQLite remains
-                # the cold-start/offline fallback for standalone consumers.
-                live_window = (
-                    ring_buffer.layer1_frame(limit=30, min_rows=5)
-                    if ring_buffer is not None
-                    else None
-                )
-                ml_result = (
-                    predict_live_workload(window_df=live_window)
-                    if live_window is not None
-                    else predict_live_workload()
-                )
-
                 # Evaluate against deterministic workload rules with 8-cycle persistence ratios
                 scores = evaluate(
                     active_processes,
                     sys_metrics_norm,
                     persistence_ratios=state_manager.get_persistence_ratios(),
                 )
-                state = state_manager.update(scores, sys_metrics_norm, ml_inference=ml_result)
+                state = state_manager.update(scores, sys_metrics_norm)
 
                 # Dynamically sync confirmed FocusOS workload to OS Doctor anomaly baseline
                 sync_doctor_workload_from_state(state)
@@ -541,9 +527,6 @@ def run_rule_engine_loop(stop_event, publisher=None, eval_interval: float = 2.0,
                     state["top_process"],
                     json.dumps(state["evidence"]),
                     state["consecutive_cycles"],
-                    state.get("ml_confidence", 0.0),
-                    state.get("ml_workload", "IDLE"),
-                    json.dumps(state.get("ml_probabilities", {}))
                 )
 
                 logger.info(
@@ -655,7 +638,6 @@ def run_daemon():
     t3 = threading.Thread(
         target=run_rule_engine_loop,
         args=(stop_event, publisher),
-        kwargs={"ring_buffer": ring_buffer},
         daemon=True,
     )
     t4 = threading.Thread(
