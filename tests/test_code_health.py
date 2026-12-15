@@ -213,7 +213,6 @@ import sqlite3
 import sys
 
 sqlite_calls = []
-fit_calls = []
 
 orig_connect = sqlite3.connect
 def guarded_connect(*args, **kwargs):
@@ -222,24 +221,15 @@ def guarded_connect(*args, **kwargs):
 
 sqlite3.connect = guarded_connect
 
-import sklearn.base
-from sklearn.ensemble import IsolationForest
-from sklearn.preprocessing import RobustScaler, StandardScaler
-
-for cls in (IsolationForest, RobustScaler, StandardScaler):
-    orig_fit = cls.fit
-    def make_guard(c, fn):
-        def guarded_fit(self, *a, **kw):
-            fit_calls.append(c.__name__)
-            return fn(self, *a, **kw)
-        return guarded_fit
-    cls.fit = make_guard(cls, orig_fit)
-
 modules = json.loads(sys.argv[1])
+import_daemon_only = "cognios_as_daemon"
+importlib.import_module(import_daemon_only)
+heavy_after_daemon = sorted(m for m in ("pandas", "sklearn", "scipy") if m in sys.modules)
+
 for mod in modules:
     importlib.import_module(mod)
 
-print(json.dumps({"sqlite_calls": sqlite_calls, "fit_calls": fit_calls, "imported": len(modules)}))
+print(json.dumps({"sqlite_calls": sqlite_calls, "heavy_after_daemon": heavy_after_daemon, "imported": len(modules)}))
 """
         env = os.environ.copy()
         env["PYTHONPATH"] = str(REPO_ROOT)
@@ -264,9 +254,9 @@ print(json.dumps({"sqlite_calls": sqlite_calls, "fit_calls": fit_calls, "importe
             f"Modules opened SQLite connections at import time: {payload['sqlite_calls']}",
         )
         self.assertEqual(
-            payload["fit_calls"],
+            payload["heavy_after_daemon"],
             [],
-            f"Modules executed ML model fits at import time: {payload['fit_calls']}",
+            f"The daemon must not import heavy libraries: {payload['heavy_after_daemon']}",
         )
         self.assertEqual(payload["imported"], len(module_names))
 

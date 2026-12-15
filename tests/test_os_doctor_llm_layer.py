@@ -25,10 +25,9 @@ class TestOSDoctorLLMLayerAndDefaults(unittest.TestCase):
         sys_row = {feat: 1.0 for feat in ML_FEATURES}
         sys_row["cpu_usage_percent"] = 92.4
         sys_row["timestamp"] = "2026-12-05T10:00:00+00:00"
-        sys_df = pd.DataFrame([sys_row])
-        sys_df.attrs["sys_id"] = 77
+        sys_df = dict(sys_row, sys_id=77)
 
-        proc_df = pd.DataFrame([{
+        proc_df = dict({
             "cpu_1_pid": 4321,
             "cpu_1_ppid": 1,
             "cpu_1_name": "rustc",
@@ -42,12 +41,11 @@ class TestOSDoctorLLMLayerAndDefaults(unittest.TestCase):
             "ram_1_peak": 640.0,
             "ram_1_peak_gradient": 0.0,
             "ram_1_open_fds": 128,
-        }])
-        proc_df.attrs["has_timestamp"] = True
-        proc_df.attrs["timestamp"] = "2026-12-05T10:00:00+00:00"
+            "timestamp": "2026-12-05T10:00:00+00:00",
+        })
 
         ml_df, metadata_row = build_unified_vector(sys_df, proc_df)
-        raw_row = ml_df.iloc[0].to_dict()
+        raw_row = dict(ml_df)
 
         # Confirm per-process columns live exclusively in metadata_row, not raw_row
         self.assertNotIn("cpu_1_cpu_peak", raw_row)

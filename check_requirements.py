@@ -12,7 +12,6 @@ import importlib.util
 
 # Map PyPI package names to their Python import module names
 PACKAGE_TO_MODULE_MAP = {
-    "scikit-learn": "sklearn",
     "python-dotenv": "dotenv",
     "google-genai": "google.genai",
     "pyyaml": "yaml",

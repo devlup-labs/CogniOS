@@ -9,7 +9,6 @@ import signal
 import threading
 from collections import deque
 
-import pandas as pd
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 if BASE_DIR not in sys.path:
@@ -64,8 +63,6 @@ class FocusWindowRingBuffer:
         self._layer1_id = 0
         self._layer2_id = 0
         self._lock = threading.RLock()
-        self._layer1_frame = pd.DataFrame()
-        self._layer2_frame = pd.DataFrame()
 
     @staticmethod
     def _layer1_row(metrics: dict, row_id: int) -> dict:
@@ -139,7 +136,6 @@ class FocusWindowRingBuffer:
         with self._lock:
             self._layer1_id += 1
             self._layer1.append(self._layer1_row(metrics, self._layer1_id))
-            self._layer1_frame = pd.DataFrame.from_records(tuple(self._layer1))
 
     def append_layer2(self, top_cpu: list, top_mem: list, timestamp: float | None = None) -> None:
         with self._lock:
@@ -147,19 +143,19 @@ class FocusWindowRingBuffer:
             self._layer2.append(
                 self._layer2_row(top_cpu, top_mem, self._layer2_id, time.time() if timestamp is None else timestamp)
             )
-            self._layer2_frame = pd.DataFrame.from_records(tuple(self._layer2))
 
     def layer1_frame(self, limit: int = 30, min_rows: int = 1):
+        """Newest ``limit`` layer-1 rows (oldest first) as a list of dict copies, or None if too few."""
         with self._lock:
-            if len(self._layer1_frame) < int(min_rows):
+            if len(self._layer1) < int(min_rows):
                 return None
-            return self._layer1_frame.tail(max(1, int(limit))).copy(deep=True)
+            return [dict(row) for row in list(self._layer1)[-max(1, int(limit)):]]
 
     def layer2_frame(self, limit: int = 24, min_rows: int = 1):
         with self._lock:
-            if len(self._layer2_frame) < int(min_rows):
+            if len(self._layer2) < int(min_rows):
                 return None
-            return self._layer2_frame.tail(max(1, int(limit))).copy(deep=True)
+            return [dict(row) for row in list(self._layer2)[-max(1, int(limit)):]]
 
     def stats(self) -> dict[str, int]:
         with self._lock:
@@ -169,8 +165,6 @@ class FocusWindowRingBuffer:
         with self._lock:
             self._layer1.clear()
             self._layer2.clear()
-            self._layer1_frame = pd.DataFrame()
-            self._layer2_frame = pd.DataFrame()
 
 
 _focus_window_ring = FocusWindowRingBuffer()

@@ -3,7 +3,6 @@
 psutil>=7.0.0
 numpy>=1.26.0
 pandas>=2.2.0
-scikit-learn==1.9.1
 
 # AI & LLM Explainability
 google-genai>=2.16.0

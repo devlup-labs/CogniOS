@@ -12,7 +12,6 @@ dependencies = [
     "psutil>=7.0.0",
     "python-dotenv>=1.0.0",
     "requests>=2.31.0",
-    "scikit-learn==1.9.1",
     "streamlit>=1.35.0",
 ]
 

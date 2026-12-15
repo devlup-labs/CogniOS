@@ -297,7 +297,7 @@ class TestTimeParserAndSessionGuards(unittest.TestCase):
             now_dt = datetime.now(timezone.utc)
             _write_layer1_row(conn, format_utc_iso(now_dt - timedelta(seconds=9)), 200, freq=3600.0, d_state=0)
             conn.close()
-            self.assertTrue(extract_and_engineer_sys(telem_db).empty)
+            self.assertFalse(extract_and_engineer_sys(telem_db))
 
             # Append 9 more contiguous rows at 3600 MHz -> rolling cpu_freq baseline stays strictly in new session (dev == 0.0)
             conn = db.create_connection(telem_db)
@@ -305,8 +305,8 @@ class TestTimeParserAndSessionGuards(unittest.TestCase):
                 _write_layer1_row(conn, format_utc_iso(now_dt - timedelta(seconds=9 - k)), 200 + k, freq=3600.0, d_state=0)
             conn.close()
             sys_post_gap = extract_and_engineer_sys(telem_db)
-            self.assertFalse(sys_post_gap.empty)
-            self.assertAlmostEqual(float(sys_post_gap["cpu_frequency_deviation"].iloc[0]), 0.0, places=6)
+            self.assertTrue(sys_post_gap)
+            self.assertAlmostEqual(float(sys_post_gap["cpu_frequency_deviation"]), 0.0, places=6)
 
             # Stale layer2_proc (3 hours behind layer1_sys) -> build_unified_vector omits process metadata
             proc_stale = extract_and_engineer_processes(telem_db)

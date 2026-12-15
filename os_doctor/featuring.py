@@ -7,7 +7,6 @@ import os
 import sys
 import time
 import numpy as np
-import pandas as pd
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import config
@@ -124,10 +123,6 @@ KERNEL_GUARDRAIL_THRESHOLDS = {
 
 
 def _extract_raw_feature_row_dict(raw_features) -> dict:
-    if isinstance(raw_features, pd.DataFrame):
-        return raw_features.iloc[0].to_dict() if not raw_features.empty else {}
-    if isinstance(raw_features, pd.Series):
-        return raw_features.to_dict()
     return dict(raw_features or {})
 
 
@@ -505,7 +500,7 @@ _DEVIATION_FEATURES = {
 # NOTE: On macOS many Linux-only columns (nr_running_per_core, PSI, vmstat,
 # etc.) are always NULL.  We no longer filter rows by a "ready marker"
 # column because that would exclude every row on non-Linux platforms.
-# NULLs are safely coerced to 0.0 via pd.to_numeric + fillna downstream.
+# NULLs are safely coerced to 0.0.
 
 
 def _to_epoch_seconds(ts_value):
@@ -560,7 +555,6 @@ _PROC_SELECT_LIMIT_1_QUERY = f"""
     ORDER BY id DESC
     LIMIT 1
 """
-_ML_FEATURES_INDEX = pd.Index(ML_FEATURES)
 _PROC_ML_FEATURES_SET = frozenset(PROC_ML_FEATURES)
 
 
@@ -575,31 +569,9 @@ def _to_float_or_nan(val) -> float:
         return float("nan")
 
 
-try:
-    from pandas._libs.internals import BlockPlacement as _BlockPlacement
-    from pandas.core.internals.blocks import new_block_2d as _new_block_2d
-    from pandas.core.internals.managers import BlockManager as _BlockManager
-
-    _ML_BLOCK_PLACEMENT = _BlockPlacement(slice(0, len(ML_FEATURES)))
-    _ML_AXES = [_ML_FEATURES_INDEX, pd.RangeIndex(0, 1)]
-    _FAST_ML_DF_AVAILABLE = True
-except Exception:  # pragma: no cover
-    _FAST_ML_DF_AVAILABLE = False
-
-
-def _build_ml_features_df(row_values: list[float]) -> pd.DataFrame:
-    arr = np.ascontiguousarray([row_values], dtype=np.float64)
-    if _FAST_ML_DF_AVAILABLE:
-        try:
-            blk = _new_block_2d(arr.T, placement=_ML_BLOCK_PLACEMENT)
-            df = pd.DataFrame._from_mgr(_BlockManager((blk,), _ML_AXES), axes=_ML_AXES)
-            df.attrs["_raw_row"] = arr
-            return df
-        except Exception:
-            pass
-    df = pd.DataFrame(arr, columns=_ML_FEATURES_INDEX, copy=False)
-    df.attrs["_raw_row"] = arr
-    return df
+def _build_ml_features(row_values: list[float]) -> dict:
+    """The 24 ML features of one tick as a plain ``{name: float}`` dict."""
+    return {name: float(value) for name, value in zip(ML_FEATURES, row_values)}
 
 
 _LATEST_COL_INDICES = tuple(_SYS_COL_OFFSET[src] for src in _LATEST_VALUE_FEATURES)
@@ -726,7 +698,7 @@ def extract_and_engineer_sys(
     active_conn = conn if conn is not None else get_cached_os_doctor_connection(db_path)
     rows = active_conn.execute(_SYS_SELECT_QUERY, (int(window_size),)).fetchall()
     if len(rows) < 2:
-        return pd.DataFrame()
+        return {}
 
     # Data comes back newest-first (DESC); flip to chronological order so
     # gradients/rolling mean see the correct time direction and rows[-1] is "now".
@@ -738,18 +710,12 @@ def extract_and_engineer_sys(
         max_gap_sec=max_gap_sec,
     )
     if computed is None:
-        return pd.DataFrame()
+        return {}
 
     row_values, latest_ts, sys_id = computed
-    ml_df = _build_ml_features_df(row_values)
-    sys_vec = pd.DataFrame(
-        np.asarray([row_values], dtype=np.float64),
-        columns=_ML_FEATURES_INDEX,
-        copy=True,
-    )
+    sys_vec = _build_ml_features(row_values)
     sys_vec["timestamp"] = latest_ts
-    sys_vec.attrs["sys_id"] = sys_id
-    sys_vec.attrs["_ml_df"] = ml_df
+    sys_vec["sys_id"] = sys_id
     return sys_vec
 
 
@@ -763,13 +729,11 @@ def extract_and_engineer_processes(
     active_conn = conn if conn is not None else get_cached_os_doctor_connection(db_path)
     extracted = _extract_latest_process_dict(active_conn)
     if extracted is None:
-        return pd.DataFrame()
+        return {}
 
     flat_proc_dict, latest_proc_ts = extracted
-    proc_vec = pd.DataFrame([flat_proc_dict])
-    proc_vec.attrs["has_timestamp"] = True
-    proc_vec.attrs["timestamp"] = latest_proc_ts
-    proc_vec.attrs["_flat_dict"] = flat_proc_dict
+    proc_vec = dict(flat_proc_dict)
+    proc_vec["timestamp"] = latest_proc_ts
     return proc_vec
 
 #   Separates the detector input (the 24 ML_FEATURES) from
@@ -777,43 +741,31 @@ def extract_and_engineer_processes(
 #   it is kept in the metadata for diagnosis after an anomaly is found.
     
 def build_unified_vector(sys_vec, proc_vec, max_proc_lag_sec=MAX_PROC_LAG_SEC):
-    cached_ml_df = sys_vec.attrs.get("_ml_df")
-    if cached_ml_df is not None:
-        ml_features_df = cached_ml_df
-    else:
-        ml_features_df = sys_vec[ML_FEATURES].astype(float)
-
-    sys_ts = sys_vec['timestamp'].iloc[0]
+    """Split a system vector dict into (features dict, metadata dict) and attach process metadata."""
+    ml_features = {name: float(sys_vec[name]) for name in ML_FEATURES}
+    sys_ts = sys_vec["timestamp"]
     metadata_payload = {"timestamp": sys_ts}
-    if "sys_id" in sys_vec.attrs:
-        metadata_payload["sys_id"] = int(sys_vec.attrs["sys_id"])
+    if "sys_id" in sys_vec:
+        metadata_payload["sys_id"] = int(sys_vec["sys_id"])
 
-    if proc_vec is None or proc_vec.empty:
-        return ml_features_df, metadata_payload
+    if not proc_vec:
+        return ml_features, metadata_payload
 
-    has_proc_ts = bool(proc_vec.attrs.get("has_timestamp")) or ("timestamp" in proc_vec.columns)
-    if has_proc_ts:
-        proc_ts = (
-            proc_vec.attrs.get("timestamp")
-            if proc_vec.attrs.get("has_timestamp")
-            else proc_vec["timestamp"].iloc[0]
-        )
+    if "timestamp" in proc_vec:
         sys_epoch = to_utc_epoch(sys_ts)
-        proc_epoch = to_utc_epoch(proc_ts)
+        proc_epoch = to_utc_epoch(proc_vec["timestamp"])
         # Omit stale process metadata when layer2_proc timestamp is invalid or lags layer1_sys by >15s
         if proc_epoch is None or (sys_epoch is not None and (sys_epoch - proc_epoch) > max_proc_lag_sec):
-            return ml_features_df, metadata_payload
+            return ml_features, metadata_payload
 
-    source_dict = proc_vec.attrs.get("_flat_dict")
-    if source_dict is None:
-        source_dict = proc_vec.iloc[0].to_dict()
+    source_dict = proc_vec
     for col, value in source_dict.items():
         # a PID "gradient" has no meaning, skip it; never overwrite sys_vec timestamp
         if col == "timestamp" or col.endswith('_pid_gradient') or col.endswith('_ppid_gradient'):
             continue
         metadata_payload[col] = value
 
-    return ml_features_df, metadata_payload
+    return ml_features, metadata_payload
 
 
 
@@ -934,7 +886,7 @@ def _extract_active_payload(
     *,
     coerce_nulls: bool,
     now=None,
-) -> tuple[pd.DataFrame | None, dict | None, tuple[int, int] | None]:
+) -> tuple[dict | None, dict | None, tuple[int, int] | None]:
     ref_now = time.time() if now is None else to_utc_epoch(now)
     if ref_now is None:
         return None, None, (0, 0)
@@ -1040,7 +992,7 @@ def _extract_active_payload(
 
     sys_ts = last_row[1]
     sys_id = int(last_row[0])
-    ml_features_df = _build_ml_features_df(row_values)
+    ml_features_df = _build_ml_features(row_values)
     metadata: dict = {"timestamp": sys_ts, "sys_id": sys_id}
 
     proc_extracted = _extract_latest_process_dict(conn)
@@ -1110,7 +1062,7 @@ def get_inference_payload_predict(db_path, now=None):
         return None, None, None
 
     try:
-        if ml_features_raw_df is None or ml_features_raw_df.empty:
+        if not ml_features_raw_df:
             print("Warning: System feature vector returned an empty frame. Skipping inference.")
             return None, None, None
 
@@ -1120,70 +1072,55 @@ def get_inference_payload_predict(db_path, now=None):
         return None, None, None
 
 
-def get_inference_payload_from_frames(layer1_df, layer2_df, now=None):
-    """Build the live OS Doctor payload directly from daemon-owned telemetry frames.
+def get_inference_payload_from_frames(layer1_rows, layer2_rows, now=None):
+    """Build the live OS Doctor payload directly from daemon-owned telemetry rows.
 
-    ``layer1_df`` and ``layer2_df`` use the corresponding SQLite table schemas and
-    are expected in chronological order, as returned by ``FocusWindowRingBuffer``.
-    The same active-session freshness, continuity, warm-up, and process-lag rules
-    as :func:`get_inference_payload_predict` are applied.  This keeps SQLite as a
-    persistence/offline fallback without making it part of live inference.
+    ``layer1_rows`` and ``layer2_rows`` are lists of dicts using the corresponding
+    SQLite table schemas, in chronological order, as returned by
+    ``FocusWindowRingBuffer``. The same active-session freshness, continuity,
+    warm-up, and process-lag rules as :func:`get_inference_payload_predict` apply.
     """
     req_sys = int(getattr(config, "OS_DOCTOR_L1_WINDOW", 30))
     req_proc = int(getattr(config, "OS_DOCTOR_L2_WINDOW", 6))
     ref_now = time.time() if now is None else to_utc_epoch(now)
 
     try:
-        if ref_now is None or layer1_df is None or layer1_df.empty:
-            sys_count = 0
-            proc_count = 0
-        else:
+        active_sys: list = []
+        active_proc: list = []
+        proc_epochs_active: list = []
+        sys_epochs_active: list = []
+        latest_sys_epoch = None
+        sys_count = 0
+        proc_count = 0
+        if ref_now is not None and layer1_rows:
             required_sys_cols = {"id", "timestamp", *_SYS_SOURCE_COLS}
-            missing_sys_cols = required_sys_cols.difference(layer1_df.columns)
+            missing_sys_cols = required_sys_cols.difference(layer1_rows[-1].keys())
             if missing_sys_cols:
                 raise ValueError(
                     "Layer 1 frame is missing required columns: "
                     + ", ".join(sorted(missing_sys_cols))
                 )
 
-            sys_tail = layer1_df.tail(168)
-            sys_epochs = [to_utc_epoch(value) for value in sys_tail["timestamp"].tolist()]
+            sys_tail = list(layer1_rows)[-168:]
+            sys_epochs = [to_utc_epoch(row["timestamp"]) for row in sys_tail]
             latest_sys_epoch = sys_epochs[-1] if sys_epochs else None
-            if (
-                latest_sys_epoch is None
-                or (ref_now - latest_sys_epoch) > MAX_SESSION_STALE_SEC
-            ):
-                sys_count = 0
-                proc_count = 0
-            else:
-                sys_cut = contiguous_suffix_start_index(
-                    sys_epochs, max_gap_sec=MAX_SYS_GAP_SEC
-                )
-                active_sys = sys_tail.iloc[sys_cut:]
-                active_sys_epochs = sys_epochs[sys_cut:]
+            if latest_sys_epoch is not None and (ref_now - latest_sys_epoch) <= MAX_SESSION_STALE_SEC:
+                sys_cut = contiguous_suffix_start_index(sys_epochs, max_gap_sec=MAX_SYS_GAP_SEC)
+                active_sys = sys_tail[sys_cut:]
+                sys_epochs_active = sys_epochs[sys_cut:]
                 sys_count = min(len(active_sys), 120)
-                session_start_epoch = active_sys_epochs[0]
+                session_start_epoch = sys_epochs_active[0]
 
-                active_proc = None
-                proc_count = 0
-                if layer2_df is not None and not layer2_df.empty:
-                    if "timestamp" not in layer2_df.columns:
+                if layer2_rows:
+                    if "timestamp" not in layer2_rows[-1]:
                         raise ValueError("Layer 2 frame is missing required column: timestamp")
-                    proc_tail = layer2_df.tail(24)
-                    proc_epochs = [
-                        to_utc_epoch(value) for value in proc_tail["timestamp"].tolist()
-                    ]
-                    proc_cut = contiguous_suffix_start_index(
-                        proc_epochs, max_gap_sec=MAX_PROC_GAP_SEC
-                    )
-                    active_proc = proc_tail.iloc[proc_cut:].copy()
-                    active_proc["_osd_epoch"] = proc_epochs[proc_cut:]
-                    active_proc = active_proc[
-                        active_proc["_osd_epoch"].map(
-                            lambda epoch: epoch is not None
-                            and epoch >= (session_start_epoch - 5.0)
-                        )
-                    ]
+                    proc_tail = list(layer2_rows)[-24:]
+                    proc_epochs = [to_utc_epoch(row["timestamp"]) for row in proc_tail]
+                    proc_cut = contiguous_suffix_start_index(proc_epochs, max_gap_sec=MAX_PROC_GAP_SEC)
+                    for row, epoch in zip(proc_tail[proc_cut:], proc_epochs[proc_cut:]):
+                        if epoch is not None and epoch >= (session_start_epoch - 5.0):
+                            active_proc.append(row)
+                            proc_epochs_active.append(epoch)
                     proc_count = len(active_proc)
 
         if sys_count < req_sys or proc_count < req_proc:
@@ -1191,13 +1128,11 @@ def get_inference_payload_from_frames(layer1_df, layer2_df, now=None):
             print(f"Pipeline Warm-up Phase: {proc_count}/{req_proc} records collected. Skipping tick.")
             return None, None, None
 
-        rows = list(
-            active_sys.loc[:, ["id", "timestamp", *_SYS_SOURCE_COLS]]
-            .itertuples(index=False, name=None)
-        )
+        cols = ("id", "timestamp", *_SYS_SOURCE_COLS)
+        rows = [tuple(row.get(col) for col in cols) for row in active_sys]
         computed = _compute_sys_vector_from_rows(
             rows,
-            active_sys_epochs,
+            sys_epochs_active,
             coerce_nulls=True,
             max_gap_sec=MAX_SYS_GAP_SEC,
         )
@@ -1206,22 +1141,22 @@ def get_inference_payload_from_frames(layer1_df, layer2_df, now=None):
             return None, None, None
 
         row_values, latest_ts, sys_id = computed
-        raw_df = _build_ml_features_df(row_values)
+        raw = _build_ml_features(row_values)
         metadata = {"timestamp": latest_ts, "sys_id": sys_id}
 
-        if active_proc is not None and not active_proc.empty:
-            proc_row = active_proc.iloc[-1]
-            proc_epoch = proc_row["_osd_epoch"]
+        if active_proc:
+            proc_row = active_proc[-1]
+            proc_epoch = proc_epochs_active[-1]
             if proc_epoch is not None and (latest_sys_epoch - proc_epoch) <= MAX_PROC_LAG_SEC:
                 for col in _PROC_COLS:
-                    raw_val = proc_row[col] if col in active_proc.columns else None
+                    raw_val = proc_row.get(col)
                     if col in _PROC_TEXT_COLS_SET:
                         metadata[col] = raw_val
                     else:
                         fval = _to_float_or_nan(raw_val)
                         metadata[col] = round(fval, 2) if math.isfinite(fval) else 0.0
 
-        return raw_df, None, metadata
+        return raw, None, metadata
     except Exception as e:
         print(f"Critical error during in-memory feature engineering: {e}")
         return None, None, None

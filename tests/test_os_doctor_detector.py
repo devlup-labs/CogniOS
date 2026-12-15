@@ -91,7 +91,7 @@ class DetectorTests(unittest.TestCase):
     def test_07_flag_anomaly_writes_alerts_and_skips_repeated_rows(self):
         rng = np.random.default_rng(3)
         written = []
-        frame = pd.DataFrame([_vec(rng, memory_psi_full_avg10=10.0)], columns=ML_FEATURES)
+        frame = dict(zip(ML_FEATURES, _vec(rng, memory_psi_full_avg10=10.0)))
         meta = {"sys_id": 1, "timestamp": "2026-12-15T10:00:00+00:00"}
         out = flag_anomaly(
             payload_provider=lambda: (frame, None, meta),

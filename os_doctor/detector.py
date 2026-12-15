@@ -157,10 +157,9 @@ def read_baseline_progress(path: str | None = None) -> dict:
     return {"samples": samples, "min_samples": needed, "percent": int(min(100, 100 * samples / needed))}
 
 
-def _vector_from_frame(raw_df) -> np.ndarray | None:
+def _vector_from_frame(raw) -> np.ndarray | None:
     try:
-        row = raw_df[ML_FEATURES].iloc[0]
-        return np.nan_to_num(row.to_numpy(dtype=np.float64), nan=0.0)
+        return np.nan_to_num(np.array([float(raw[name]) for name in ML_FEATURES], dtype=np.float64), nan=0.0)
     except Exception:
         return None
 

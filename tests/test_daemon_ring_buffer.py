@@ -33,15 +33,15 @@ class DaemonRingBufferTests(unittest.TestCase):
             ring.append_layer1(_layer1_row(index))
 
         frame = ring.layer1_frame(limit=30)
-        self.assertEqual(frame["cpu_usage_percent"].tolist(), [3.0, 4.0, 5.0, 6.0])
-        self.assertEqual(frame["id"].tolist(), [4, 5, 6, 7])
-        self.assertEqual(json.loads(frame.iloc[-1]["process_data"]), _layer1_row(6)["process_data"])
+        self.assertEqual([r["cpu_usage_percent"] for r in frame], [3.0, 4.0, 5.0, 6.0])
+        self.assertEqual([r["id"] for r in frame], [4, 5, 6, 7])
+        self.assertEqual(json.loads(frame[-1]["process_data"]), _layer1_row(6)["process_data"])
 
         # A caller may freely mutate its inference frame without corrupting the live window.
-        frame.loc[frame.index[-1], "cpu_usage_percent"] = -1.0
+        frame[-1]["cpu_usage_percent"] = -1.0
         fresh = ring.layer1_frame(limit=30)
-        self.assertEqual(float(fresh.iloc[-1]["cpu_usage_percent"]), 6.0)
-        self.assertEqual(json.loads(fresh.iloc[-1]["process_data"])[0]["name"], "proc-6")
+        self.assertEqual(float(fresh[-1]["cpu_usage_percent"]), 6.0)
+        self.assertEqual(json.loads(fresh[-1]["process_data"])[0]["name"], "proc-6")
 
         self.assertIsNone(ring.layer1_frame(limit=4, min_rows=5))
 
@@ -55,12 +55,12 @@ class DaemonRingBufferTests(unittest.TestCase):
             )
 
         frame = ring.layer2_frame(limit=20)
-        self.assertEqual(frame["timestamp"].tolist(), [1002.0, 1003.0, 1004.0])
-        self.assertEqual(frame["cpu_1_name"].tolist(), ["cpu-2", "cpu-3", "cpu-4"])
-        self.assertEqual(frame["ram_1_name"].tolist(), ["ram-2", "ram-3", "ram-4"])
-        self.assertTrue(frame["cpu_5_pid"].isna().all())
-        self.assertTrue(frame["ram_5_pid"].isna().all())
-        self.assertEqual(frame["id"].tolist(), [3, 4, 5])
+        self.assertEqual([r["timestamp"] for r in frame], [1002.0, 1003.0, 1004.0])
+        self.assertEqual([r["cpu_1_name"] for r in frame], ["cpu-2", "cpu-3", "cpu-4"])
+        self.assertEqual([r["ram_1_name"] for r in frame], ["ram-2", "ram-3", "ram-4"])
+        self.assertTrue(all(r["cpu_5_pid"] is None for r in frame))
+        self.assertTrue(all(r["ram_5_pid"] is None for r in frame))
+        self.assertEqual([r["id"] for r in frame], [3, 4, 5])
         self.assertIsNone(ring.layer2_frame(limit=3, min_rows=4))
 
     def test_03_concurrent_append_and_snapshot_stays_bounded_and_consistent(self):
@@ -91,8 +91,9 @@ class DaemonRingBufferTests(unittest.TestCase):
                 frame = ring.layer1_frame(limit=max_rows)
                 if frame is not None:
                     self.assertLessEqual(len(frame), max_rows)
-                    self.assertEqual(len(frame), len(frame["id"].unique()))
-                    self.assertEqual(frame["id"].tolist(), sorted(frame["id"].tolist()))
+                    ids = [r["id"] for r in frame]
+                    self.assertEqual(len(ids), len(set(ids)))
+                    self.assertEqual(ids, sorted(ids))
             except BaseException as exc:  # pragma: no cover - diagnostic capture
                 failures.append(exc)
                 break
@@ -102,7 +103,7 @@ class DaemonRingBufferTests(unittest.TestCase):
         self.assertFalse(failures, failures)
         final = ring.layer1_frame(limit=max_rows)
         self.assertEqual(len(final), max_rows)
-        self.assertEqual(len(final["id"].unique()), max_rows)
+        self.assertEqual(len({r["id"] for r in final}), max_rows)
 
     def test_04_rule_engine_loop_updates_state_without_any_ml_inference(self):
         stop_event = threading.Event()
