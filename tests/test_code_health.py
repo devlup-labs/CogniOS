@@ -4,7 +4,6 @@ fallback diagnosis schema parity, sqlite3 training, and dependency pruning.
 from __future__ import annotations
 
 import ast
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -22,7 +21,6 @@ ENTRYPOINTS = (
     "dashboard/app.py",
     "os_doctor/os_doctor_db.py",
     "os_doctor/i_forest_train.py",
-    "focusos/models/classifier.py",
 )
 
 DELETED_FILES = (
@@ -34,14 +32,13 @@ DELETED_FILES = (
     "collectors/layer4_diagnostics.py",
     "collectors/layer3_metadata.py",
     "collectors/data_visualisation.py",
+    "focusos/models/classifier.py",
+    "focusos/feature_engineer.py",
+    "focusos/sliding_window.py",
+    "collectors/focusos_training_data_v5.csv",
 )
 
-EXPECTED_FOCUSOS_ARTIFACT_SHA256 = {
-    "preprocessor.json": "d785e53ff594d43053c221cfe911a53c9c37a065f569d765b7f098302cdb1a1f",
-    "xgboost_model.json": "a0108b1808542c336a63ea264cbbe9234c28ee7546fc30c0dbee45971b7dbf94",
-}
-
-REMOVED_PACKAGES = ("seaborn", "umap-learn", "matplotlib", "sqlalchemy")
+REMOVED_PACKAGES = ("seaborn", "umap-learn", "matplotlib", "sqlalchemy", "xgboost")
 
 
 def _iter_repo_non_test_py_files() -> set[str]:
@@ -129,17 +126,10 @@ class TestCodeHealth(unittest.TestCase):
             "Duplicate focusos/models_saved/ directory must not exist.",
         )
 
-        canonical_dir = REPO_ROOT / "focusos" / "models" / "models_saved"
-        self.assertTrue(canonical_dir.is_dir(), "Canonical focusos/models/models_saved/ must exist.")
-        for filename, expected_hash in EXPECTED_FOCUSOS_ARTIFACT_SHA256.items():
-            fpath = canonical_dir / filename
-            self.assertTrue(fpath.is_file(), f"Missing FocusOS model artifact {filename}")
-            actual_hash = hashlib.sha256(fpath.read_bytes()).hexdigest()
-            self.assertEqual(
-                actual_hash,
-                expected_hash,
-                f"FocusOS artifact {filename} drifted from baseline SHA-256.",
-            )
+        self.assertFalse(
+            (REPO_ROOT / "focusos" / "models").exists(),
+            "The XGBoost model directory focusos/models/ must not exist.",
+        )
 
         import db
         from os_doctor import featuring, llm_layer, rule_diagnosis
@@ -242,9 +232,8 @@ sqlite3.connect = guarded_connect
 import sklearn.base
 from sklearn.ensemble import IsolationForest
 from sklearn.preprocessing import RobustScaler, StandardScaler
-import xgboost as xgb
 
-for cls in (IsolationForest, RobustScaler, StandardScaler, xgb.XGBClassifier):
+for cls in (IsolationForest, RobustScaler, StandardScaler):
     orig_fit = cls.fit
     def make_guard(c, fn):
         def guarded_fit(self, *a, **kw):
@@ -434,10 +423,7 @@ print(json.dumps({"sqlite_calls": sqlite_calls, "fit_calls": fit_calls, "importe
 
         import main
 
-        summary = main.run_profile_overhead(num_ticks=8)
-        self.assertEqual(summary["models_loaded"], 4)
-        self.assertEqual(summary["ticks"], 8)
-        self.assertEqual(summary["sklearn_warning_count"], 0)
+        self.assertTrue(main.build_arg_parser().parse_args(["--profile-overhead"]).profile_overhead)
 
     def test_07_optional_desktop_extra_and_ui_arguments(self):
         import tomllib

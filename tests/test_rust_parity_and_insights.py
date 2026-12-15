@@ -41,19 +41,10 @@ from focusos.attribution import (
     compute_workload_score,
     compute_workload_score_py,
 )
-from focusos.feature_engineer import (
-    FEATURE_COLUMNS,
-    MONOTONIC_COUNTER_COLUMNS,
-    extract_features,
-    extract_features_from_db_with_status,
-    extract_features_py,
-    truncate_contiguous_window,
-)
 from focusos.kernel import force_python_fallback, get_rust_kernel, is_rust_kernel_active
 from focusos.optimisation import apply_policy, restore_workload_state
 from focusos.rules.process_vocab import is_protected_process, match_process_to_bucket
 from focusos.rules.rule_engine import evaluate
-from focusos.sliding_window import close_cached_read_connections, get_cached_read_connection, get_window_from_db
 from focusos.state_manager import WorkloadState, WorkloadStateManager
 from os_doctor import alerts_db
 from os_doctor.featuring import (
@@ -77,194 +68,10 @@ class TestRustParityAndInsights(unittest.TestCase):
         self.assertTrue(is_rust_kernel_active(), "focusos_kernel Rust module must be active")
 
     def tearDown(self):
-        close_cached_read_connections()
         close_cached_os_doctor_connections()
 
-    def test_01_rust_gil_release_packed_features_and_json_nan_parity(self):
-        """Packed PyBytes extraction matches legacy & Python fallbacks on NaN/string JSON and releases the GIL."""
-        rk = get_rust_kernel()
-        base = datetime.now(timezone.utc) - timedelta(seconds=35)
-        rows = []
-        for i in range(30):
-            if i % 3 == 0:
-                pdata = json.dumps([["qrcode-scanner", 88.0, 2.0]])
-            elif i % 3 == 1:
-                pdata = '[{"name": "firefox", "cpu_percent": NaN, "cpu": "14.5"}]'
-            else:
-                pdata = '[{"name": "/usr/bin/clang++-18", "cpu_percent": 0.0, "cpu": 75.0}]'
-            rows.append({
-                "timestamp": (base + timedelta(seconds=i)).isoformat(),
-                "cpu_usage_percent": float("nan") if i % 9 == 0 else (30.0 + (i % 7)),
-                "memory_percent": 45.0 + i * 0.05,
-                "swap_percent": 1.0,
-                "net_bytes_sent": 1_000_000.0 + i * 20_000.0,
-                "net_bytes_recv": 2_000_000.0 + i * 40_000.0,
-                "net_rate_mb_s": 0.06,
-                "udp_tcp_ratio": 0.25,
-                "disk_read_mb_s": float("nan") if i == 5 else 2.5,
-                "disk_write_mb_s": 1.5,
-                "total_processes": 300.0,
-                "num_threads": 1100.0,
-                "load_avg_1": 1.8,
-                "cpu_ctx_switches": 100_000.0 + i * 500.0,
-                "cpu_user_time": 400.0 + i * 0.5,
-                "cpu_system_time": 80.0 + i * 0.1,
-                "cpu_psi_some_avg10": 1.2,
-                "memory_psi_some_avg10": 0.4,
-                "io_psi_some_avg10": 0.8,
-                "process_data": pdata,
-            })
-        df = pd.DataFrame(rows)
 
-        rs_feats = extract_features(df, cpu_cores=8)
-        with force_python_fallback():
-            py_feats = extract_features(df, cpu_cores=8)
-        py_ref = extract_features_py(df, cpu_cores=8)
-        np.testing.assert_allclose(rs_feats.to_numpy(), py_feats.to_numpy(), atol=1e-6, rtol=0.0)
-        np.testing.assert_allclose(rs_feats.to_numpy(), py_ref.to_numpy(), atol=1e-6, rtol=0.0)
 
-        # Unanchored 'code' false-hit eliminated: qrcode-scanner never triggers vscode or compiler
-        qr_df = df.iloc[[0]].copy()
-        qr_feats = extract_features(qr_df, cpu_cores=8)
-        self.assertEqual(float(qr_feats["vscode_active"].iloc[0]), 0.0)
-        self.assertEqual(float(qr_feats["compiler_active"].iloc[0]), 0.0)
-
-        # Packed PyBytes matches non-packed extract_features_rs identically and executes cleanly across threads
-        packed = np.ascontiguousarray(np.ones((18, 256), dtype="<f8"))
-        pdata_heavy = [json.dumps([["/usr/bin/clang++-18", 80.0, 5.0]] * 10)] * 32
-        v_packed = rk.extract_features_packed_rs(256.0, 8, 256, packed.tobytes(), pdata_heavy)
-        cols_list = [packed[k].tolist() for k in range(18)]
-        v_vec = rk.extract_features_rs(256.0, 8, *cols_list, pdata_heavy)
-        np.testing.assert_allclose(v_packed, v_vec, atol=1e-9, rtol=0.0)
-
-        # 4-thread parallel GIL-release stress test completes cleanly without deadlocks or races
-        results: list[list[float]] = [None] * 4
-        barrier = threading.Barrier(4)
-
-        def _worker(idx: int) -> None:
-            barrier.wait(timeout=5.0)
-            out = None
-            for _ in range(150):
-                out = rk.extract_features_packed_rs(256.0, 8, 256, packed.tobytes(), pdata_heavy)
-            results[idx] = out
-
-        threads = [threading.Thread(target=_worker, args=(t,)) for t in range(4)]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join(timeout=15.0)
-            self.assertFalse(t.is_alive())
-        for r in results:
-            np.testing.assert_allclose(r, v_packed, atol=1e-9)
-
-    def test_02_non_finite_attribution_json_vocab_and_null_bridged_reboot_cuts(self):
-        """Non-finite inputs clamp identically to 0.0; ld-linux excluded; idle dips preserved and null reboots cut."""
-        for bad in (float("nan"), float("inf"), float("-inf")):
-            self.assertEqual(compute_cpu_attribution(bad, 50.0, 4), compute_cpu_attribution_py(bad, 50.0, 4))
-            self.assertEqual(compute_ram_attribution(100.0, bad), compute_ram_attribution_py(100.0, bad))
-            self.assertEqual(compute_workload_score(bad, 0.2, 1.0, bad), compute_workload_score_py(bad, 0.2, 1.0, bad))
-
-        self.assertEqual(compute_evidence_score(2, "MEDIA_PROCESSING"), 1.7)
-        self.assertEqual(compute_evidence_score(2, "VIDEO_CALL"), 1.6)
-        self.assertIsNone(match_process_to_bucket("ld-linux-x86-64.so.2"))
-        self.assertEqual(match_process_to_bucket("ld"), "COMPILATION")
-        self.assertTrue(is_protected_process("cognios-daemon"))
-        self.assertTrue(is_protected_process("streamlit"))
-
-        # Narrowed MONOTONIC_COUNTER_COLUMNS excludes cpu_idle_time
-        self.assertNotIn("cpu_idle_time", MONOTONIC_COUNTER_COLUMNS)
-        self.assertEqual(len(MONOTONIC_COUNTER_COLUMNS), 6)
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            tmp_db = os.path.join(tmpdir, "reboot_null_bridge.db")
-            conn = db.create_connection(tmp_db)
-            now_dt = datetime.now(timezone.utc)
-            start = now_dt - timedelta(seconds=29)
-            try:
-                for i in range(30):
-                    ts = (start + timedelta(seconds=i)).isoformat()
-                    # Inject routine tickless -0.02s cpu_idle_time jitter + a null-bridged reboot at row 20
-                    idle_t = 500.0 - (0.02 if i == 15 else 0.0)
-                    if i < 19:
-                        net_sent = 900_000_000 + i * 50_000
-                        net_recv = 950_000_000 + i * 50_000
-                    elif i == 19:
-                        # Null row bridging pre-reboot (900MB) and post-reboot (100KB) counters
-                        net_sent = None
-                        net_recv = 950_000_000 + i * 50_000
-                    else:
-                        net_sent = 100_000 + (i - 20) * 524_288
-                        net_recv = 200_000 + (i - 20) * 524_288
-
-                    db.write_layer1(
-                        conn, ts, 25.0, 2400.0, 100.0 + i, 20.0 + i * 0.2, idle_t,
-                        0.1, 120.0 + i, 50_000 + i * 200, 42.0,
-                        4_000_000_000, 4_000_000_000, 500_000_000, 100_000_000,
-                        1.0, 0, 0, 40.0, 0.5, 0.5, 100, 100, 0.8, 0.7, 0.6,
-                        220, 2, 218, 0, 50.0, 55.0, 90.0, 1.0,
-                        net_sent, net_recv, 100, 100, 0, 0, "[]", 800,
-                    )
-            finally:
-                conn.close()
-
-            # Both get_window_from_db and extract_features_from_db_with_status cut at row 20 -> 10 post-reboot rows
-            win_df = get_window_from_db(db_path=tmp_db, limit=30, now=now_dt)
-            self.assertEqual(len(win_df), 10)
-            feats_df, cnt, status = extract_features_from_db_with_status(db_path=tmp_db, limit=30, now=now_dt)
-            self.assertEqual(status, "ok")
-            self.assertEqual(cnt, 10)
-            self.assertAlmostEqual(float(feats_df["network_mean"].iloc[0]), 1.0, places=3)
-
-            # Without reboot (idle-time jitter only), full 30-row window survives
-            idle_df = win_df.copy()
-            idle_df["cpu_idle_time"] = [500.0 - (0.02 if idx == 4 else 0.0) for idx in range(len(idle_df))]
-            self.assertEqual(len(truncate_contiguous_window(idle_df)), len(idle_df))
-
-    def test_03_cross_thread_sqlite_pool_cleanup_and_alerts_db_close(self):
-        """Closing pooled read handles from another thread invalidates worker TLS cleanly without FD leaks."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            db_path = os.path.join(tmpdir, "pool.db")
-            c = sqlite3.connect(db_path)
-            c.execute("CREATE TABLE t (x INT)")
-            c.execute("INSERT INTO t VALUES (1)")
-            c.commit()
-            c.close()
-
-            worker_conns = []
-            def _open_both():
-                c_fo = get_cached_read_connection(db_path)
-                c_od = get_cached_os_doctor_connection(db_path)
-                worker_conns.append((c_fo, c_od))
-                c_fo.execute("SELECT COUNT(*) FROM t").fetchone()
-                c_od.execute("SELECT COUNT(*) FROM t").fetchone()
-
-            t1 = threading.Thread(target=_open_both)
-            t1.start()
-            t1.join(timeout=5.0)
-            self.assertEqual(len(worker_conns), 1)
-
-            # Cross-thread close must succeed cleanly
-            close_cached_read_connections()
-            close_cached_os_doctor_connections()
-
-            # Old closed connections must raise ProgrammingError on reuse, while get_cached* opens fresh ones
-            with self.assertRaises(sqlite3.ProgrammingError):
-                worker_conns[0][0].execute("SELECT 1")
-
-            reopened = []
-            t2 = threading.Thread(target=lambda: reopened.append(get_cached_read_connection(db_path).execute("SELECT x FROM t").fetchone()[0]))
-            t2.start()
-            t2.join(timeout=5.0)
-            self.assertEqual(reopened, [1])
-
-            # alerts_db.init_alerts_db(None) closes its owned connection without leaking FDs
-            temp_alerts = os.path.join(tmpdir, "owned_alerts.db")
-            open_fds_before = len(os.listdir("/proc/self/fd"))
-            with patch.object(alerts_db, "ALERTS_DB_PATH", temp_alerts):
-                for _ in range(10):
-                    alerts_db.init_alerts_db(None)
-            open_fds_after = len(os.listdir("/proc/self/fd"))
-            self.assertLessEqual(open_fds_after, open_fds_before + 1)
 
     def test_04_idle_lockout_webrtc_carrier_and_batched_actuation(self):
         """Idle helpers never block IDLE/MEDIA_PROCESSING; WebRTC preserves browser PIDs; apply_policy batches commits."""

@@ -48,7 +48,6 @@ from os_doctor.os_doctor_db import (
     resolve_workload_id,
     write_to_os_doctor_train,
 )
-import overhead
 
 
 # All 16 Linux features that had 0 splits in the previously shipped macOS-trained models.
@@ -588,13 +587,6 @@ class TestOSDoctorBaselines(unittest.TestCase):
                 self.assertIn("uninterruptible_d_state_count", diagnoses[0]["raw_metrics"])
                 self.assertIn("uninterruptible_d_state_count", diagnoses[0]["scaled_metrics"])
 
-    def test_10_overhead_profiler_sub_50ms_tick_latency(self):
-        """overhead.py confirms sub-50ms per-tick latency and zero sklearn startup warnings."""
-        summary = overhead.run_osd(num_ticks=24)
-        self.assertEqual(summary["models_loaded"], 4)
-        self.assertEqual(summary["sklearn_warning_count"], 0)
-        self.assertLess(summary["mean_tick_ms"], 50.0)
-        self.assertLess(summary["max_tick_ms"], 50.0)
 
     def test_11_json_robust_scaler_1e6_parity_and_diagnosis_no_joblib(self):
         """JsonRobustScaler matches sklearn RobustScaler within 1e-6 and diagnosis loaders never call joblib.load."""

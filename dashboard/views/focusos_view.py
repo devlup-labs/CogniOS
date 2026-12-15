@@ -149,25 +149,6 @@ def _render_fragment():
                 )
                 continue
 
-            # Advisory model telemetry: never drives workload state or scheduling.
-            if text.startswith("XGBoost"):
-                badge_color = "#a78bfa"
-                badge_bg = "rgba(167,139,250,0.15)"
-                badge_border = "rgba(167,139,250,0.3)"
-                tag = "AI ADVISORY"
-                cleaned = text.replace('XGBoost Advisory: ', '')
-                evidence_html_items += (
-                    f'<div style="display:flex; justify-content:space-between; align-items:center; padding:8px 12px; '
-                    f'background:rgba(255,255,255,0.015); border:1px solid #162030; border-radius:6px; margin-bottom:6px; font-family:\'JetBrains Mono\';">'
-                    f'<div style="display:flex; align-items:center; gap:8px;">'
-                    f'<span style="background:{badge_bg}; color:{badge_color}; border:1px solid {badge_border}; border-radius:4px; padding:2px 6px; font-size:10px; font-weight:700;">{tag}</span>'
-                    f'<span style="color:#e2e8f0; font-size:12px;">{cleaned}</span>'
-                    f'</div>'
-                    f'<span style="color:{badge_color}; font-size:10px; font-weight:700; letter-spacing:0.5px;">XGBOOST</span>'
-                    f'</div>'
-                )
-                continue
-
             # Aggregate attribution line
             if "attributed" in text:
                 evidence_html_items += (

@@ -14,8 +14,6 @@ dependencies = [
     "requests>=2.31.0",
     "scikit-learn==1.9.1",
     "streamlit>=1.35.0",
-    "xgboost==3.4.1; python_version >= '3.12'",
-    "xgboost==3.2.0; python_version < '3.12'",
 ]
 
 [project.optional-dependencies]

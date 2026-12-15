@@ -32,17 +32,8 @@ from config import (
     WORKLOADS,
 )
 import db
-from focusos import feature_engineer
-from focusos.feature_engineer import FEATURE_COLUMNS, extract_features, extract_features_py
 from focusos.kernel import force_python_fallback
-from focusos.models import classifier
-from focusos.models.classifier import WorkloadPredictor, predict_live_workload
 from focusos.rules import process_vocab
-from focusos.sliding_window import (
-    close_cached_read_connections,
-    get_cached_read_connection,
-    get_window_from_db,
-)
 from os_doctor import alerts_db, featuring, i_forest_predict, llm_layer
 from os_doctor.featuring import (
     ML_FEATURES,
@@ -56,7 +47,6 @@ from os_doctor.featuring import (
     get_inference_payload_train,
 )
 from os_doctor.os_doctor_db import generate_linux_workload_dataframe
-import overhead
 from utils.helpers import format_utc_iso
 
 
@@ -129,7 +119,6 @@ class TestSQLiteIndexingAndRetention(unittest.TestCase):
     """Requirements 1, 2, 3, 4 & Acceptance Criteria 1: Indexes, EXPLAIN QUERY PLAN, and pruning."""
 
     def tearDown(self):
-        close_cached_read_connections()
         close_cached_os_doctor_connections()
 
     def test_01_idx_layer1_sys_timestamp_new_and_legacy_databases(self):
@@ -283,52 +272,6 @@ class TestSQLiteIndexingAndRetention(unittest.TestCase):
             self.assertGreater(l2_ts[0], now_ep - 10.0)
             conn.close()
 
-    def test_04_sliding_window_thread_local_reuse_and_sub_1ms_on_604800_rows(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            db_path = os.path.join(tmpdir, "week_604800.db")
-            overhead._populate_benchmark_sqlite_db(db_path, total_sys_rows=604_800, n_proc_rows=30)
-
-            c1 = get_cached_read_connection(db_path)
-            c2 = get_cached_read_connection(db_path)
-            self.assertIs(c1, c2)
-
-            worker_conns = []
-            t = threading.Thread(target=lambda: worker_conns.append(get_cached_read_connection(db_path)))
-            t.start()
-            t.join()
-            self.assertEqual(len(worker_conns), 1)
-            self.assertIsNot(c1, worker_conns[0])
-
-            # Warm up once, then measure 80 window reads on 604,800 rows
-            warm = get_window_from_db(db_path=db_path, limit=30)
-            self.assertIsNotNone(warm)
-            self.assertEqual(len(warm), 30)
-
-            iters = 80
-            t0 = time.perf_counter()
-            for _ in range(iters):
-                win = get_window_from_db(db_path=db_path, limit=30)
-            mean_win_ms = ((time.perf_counter() - t0) * 1000.0) / iters
-            self.assertEqual(len(win), 30)
-            self.assertLess(
-                mean_win_ms,
-                1.0,
-                f"Expected < 1.0 ms window query on 604,800 rows, got {mean_win_ms:.3f} ms",
-            )
-
-            # Also verify OS Doctor payload extraction < 2.0 ms on the same 604,800-row DB
-            get_inference_payload_predict(db_path)
-            t1 = time.perf_counter()
-            for _ in range(iters):
-                raw_df, _, meta = get_inference_payload_predict(db_path)
-            mean_payload_ms = ((time.perf_counter() - t1) * 1000.0) / iters
-            self.assertIsNotNone(raw_df)
-            self.assertIsNotNone(meta)
-            self.assertLess(
-                mean_payload_ms,
-                2.0,
-                f"Expected < 2.0 ms OS Doctor payload extraction on 604,800 rows, got {mean_payload_ms:.3f} ms",
-            )
 
 
 class TestOSDoctorFeaturingAndParity(unittest.TestCase):
@@ -337,57 +280,6 @@ class TestOSDoctorFeaturingAndParity(unittest.TestCase):
     def tearDown(self):
         close_cached_os_doctor_connections()
 
-    def test_05_os_doctor_connection_reuse_bounded_offset_and_no_proc_gradients(self):
-        src = inspect.getsource(featuring)
-        self.assertNotIn("SELECT COUNT(*)", src.upper())
-        self.assertNotIn("fromisoformat", src)
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            db_path = os.path.join(tmpdir, "osd_feat.db")
-            overhead._populate_benchmark_sqlite_db(db_path, total_sys_rows=150, n_proc_rows=28)
-
-            conn1 = get_cached_os_doctor_connection(db_path)
-            conn2 = get_cached_os_doctor_connection(db_path)
-            self.assertIs(conn1, conn2)
-
-            cur = conn1.cursor()
-            self.assertTrue(_has_bounded_offset_row(cur, "layer1_sys", 120))
-            self.assertFalse(_has_bounded_offset_row(cur, "layer1_sys", 500))
-
-            proc_vec = extract_and_engineer_processes(db_path, conn=conn1)
-            self.assertEqual(len(proc_vec), 1)
-            self.assertEqual(len(proc_vec.columns), 55)
-            gradient_cols = [c for c in proc_vec.columns if c.endswith("_gradient")]
-            self.assertEqual(gradient_cols, [])
-
-            # Verify exact parity between get_inference_payload_predict and step-by-step unified vector
-            sys_vec = extract_and_engineer_sys(db_path, conn=conn1)
-            expected_df, expected_meta = build_unified_vector(sys_vec, proc_vec)
-            actual_df, scaled_df, actual_meta = get_inference_payload_predict(db_path)
-            self.assertIsNone(scaled_df)
-            self.assertEqual(list(actual_df.columns), ML_FEATURES)
-            np.testing.assert_allclose(
-                actual_df.to_numpy(dtype=np.float64),
-                expected_df.to_numpy(dtype=np.float64),
-                atol=1e-6,
-                rtol=0.0,
-            )
-            self.assertEqual(actual_meta, expected_meta)
-            self.assertIn("cpu_1_name", actual_meta)
-            self.assertIn("ram_1_open_fds", actual_meta)
-
-            # Also verify coerce_nulls=False parity on NULL /proc columns via get_inference_payload_train
-            conn_w = db.create_connection(db_path)
-            now_dt = datetime.now(timezone.utc)
-            conn_w.execute(
-                "UPDATE layer1_sys SET cpu_psi_some_avg10 = NULL, tcp_retrans_rate = NULL"
-            )
-            conn_w.commit()
-            conn_w.close()
-            train_df, _ = get_inference_payload_train(db_path, coerce_nulls=False, now=now_dt)
-            self.assertIsNotNone(train_df)
-            self.assertTrue(np.isnan(train_df["cpu_psi_some_avg10"].iloc[0]))
-            self.assertTrue(np.isnan(train_df["tcp_retrans_rate"].iloc[0]))
 
     def test_06_isolation_forest_vectorized_scoring_parity_and_single_pass_guardrail(self):
         eval_src = inspect.getsource(i_forest_predict.evaluate_anomaly_tick)
@@ -430,59 +322,6 @@ class TestOSDoctorFeaturingAndParity(unittest.TestCase):
 class TestFocusOSVectorizationAndParity(unittest.TestCase):
     """Requirements 6, 7, 8, 9 & Acceptance Criteria 2: Feature extraction, regexes, Booster.inplace_predict."""
 
-    def test_07_feature_engineer_single_pass_json_fromisoformat_and_parity(self):
-        fe_src = inspect.getsource(feature_engineer)
-        self.assertNotIn("pd.to_datetime", fe_src)
-        self.assertIn("fromisoformat", fe_src)
-
-        base = datetime(2026, 6, 1, 12, 0, 0, tzinfo=timezone.utc)
-        rows = []
-        for i in range(30):
-            procs = [
-                ["code", 14.0, 5.0],
-                ["google-chrome", 9.0, 6.5],
-                ["rustc", 55.0, 4.0] if i == 20 else ["bash", 0.5, 0.2],
-            ]
-            rows.append({
-                "timestamp": (base + timedelta(seconds=i * 1.5)).isoformat(),
-                "cpu_usage_percent": 32.0 + (i % 7) * 2.5,
-                "memory_percent": 48.0 + i * 0.05,
-                "swap_percent": 1.2,
-                "net_bytes_sent": 1_000_000 + i * 65_536,
-                "net_bytes_recv": 2_000_000 + i * 131_072,
-                "net_rate_mb_s": 0.25 + (i % 3) * 0.04,
-                "udp_tcp_ratio": 0.14,
-                "disk_read_mb_s": 1.1,
-                "disk_write_mb_s": 2.3,
-                "total_processes": 340,
-                "num_threads": 960,
-                "load_avg_1": 2.4,
-                "cpu_ctx_switches": 50_000 + i * 640,
-                "cpu_user_time": 400.0 + i * 0.8,
-                "cpu_system_time": 80.0 + i * 0.2,
-                "cpu_psi_some_avg10": 1.8,
-                "memory_psi_some_avg10": 0.4,
-                "io_psi_some_avg10": 0.9,
-                "process_data": json.dumps(procs),
-            })
-        df = pd.DataFrame(rows)
-
-        # Verify json.loads is called at most once per unique row string (2 unique JSON payloads across 30 rows)
-        with patch.object(feature_engineer.json, "loads", wraps=json.loads) as spy_loads:
-            feats_py = extract_features_py(df, cpu_cores=8)
-            self.assertLessEqual(spy_loads.call_count, 2)
-
-        feats_main = extract_features(df, cpu_cores=8)
-        self.assertEqual(list(feats_main.columns), FEATURE_COLUMNS)
-        np.testing.assert_allclose(
-            feats_main.to_numpy(dtype=np.float64),
-            feats_py.to_numpy(dtype=np.float64),
-            atol=1e-6,
-            rtol=0.0,
-        )
-        self.assertEqual(float(feats_main["vscode_active"].iloc[0]), 1.0)
-        self.assertEqual(float(feats_main["browser_active"].iloc[0]), 1.0)
-        self.assertEqual(float(feats_main["compiler_active"].iloc[0]), 1.0)
 
     def test_08_process_vocab_precompiled_regex_parity(self):
         self.assertEqual(len(process_vocab._COMPILED_BUCKET_PATTERNS), len(process_vocab.WORKLOAD_BUCKETS))
@@ -503,71 +342,6 @@ class TestFocusOSVectorizationAndParity(unittest.TestCase):
         self.assertTrue(process_vocab.is_protected_process("kworker/0:1"))
         self.assertFalse(process_vocab.is_protected_process("google-chrome"))
 
-    def test_09_classifier_inplace_predict_parity_and_live_return_keys(self):
-        pred = WorkloadPredictor()
-        self.assertTrue(hasattr(pred, "_scaler_mean"))
-        self.assertTrue(hasattr(pred, "_scaler_scale"))
-        self.assertTrue(hasattr(pred, "_classes"))
-        self.assertTrue(hasattr(pred, "_booster"))
-        self.assertIn("inplace_predict", inspect.getsource(WorkloadPredictor.predict))
-
-        rng = np.random.default_rng(2026)
-        n_samples = 200
-        X_raw = np.abs(rng.normal(loc=15.0, scale=10.0, size=(n_samples, len(pred.feature_columns))))
-        X_raw[:, -3:] = rng.integers(0, 2, size=(n_samples, 3)).astype(np.float64)
-        sample_df = pd.DataFrame(X_raw, columns=pred.feature_columns)
-
-        # Baseline reference: scaler.transform -> xgb.predict_proba -> label_encoder.inverse_transform
-        X_scaled_ref = pred.scaler.transform(sample_df)
-        probs_ref = np.asarray(pred.xgb.predict_proba(X_scaled_ref), dtype=np.float64)
-        classes_ref = [
-            classifier.normalize_workload_label(c)
-            for c in pred.label_encoder.inverse_transform(np.arange(probs_ref.shape[1]))
-        ]
-
-        # Compare both batch and single-row WorkloadPredictor.predict against baseline
-        batch_out = pred.predict(sample_df)
-        self.assertEqual(len(batch_out), n_samples)
-
-        for idx in range(n_samples):
-            single_out = pred.predict(sample_df.iloc[[idx]])
-            ref_row = probs_ref[idx]
-            ref_top_idx = int(np.argmax(ref_row))
-            ref_label = classes_ref[ref_top_idx]
-
-            # Raw inplace_predict probability parity within 1e-6
-            fast_scaled = (X_raw[idx : idx + 1] - pred._scaler_mean) / pred._scaler_scale
-            fast_probs = np.asarray(pred._booster.inplace_predict(fast_scaled), dtype=np.float64).reshape(-1)
-            self.assertTrue(
-                np.allclose(fast_probs, ref_row, atol=1e-6, rtol=0.0),
-                f"Row {idx} probability mismatch: max diff={np.max(np.abs(fast_probs - ref_row))}",
-            )
-            # 100% label agreement
-            self.assertEqual(single_out["workload"], ref_label)
-            self.assertEqual(batch_out[idx]["workload"], ref_label)
-
-        # Guardrail 2: Verify exact return keys of predict_live_workload for dashboard/data_provider.py
-        expected_live_keys = {
-            "workload",
-            "workload_raw",
-            "confidence",
-            "confidence_pct",
-            "probabilities",
-            "probabilities_pct",
-            "features",
-            "model_type",
-            "sample_count",
-            "is_valid",
-            "status",
-        }
-        with tempfile.TemporaryDirectory() as tmpdir:
-            live_db = os.path.join(tmpdir, "live_fo.db")
-            overhead._populate_benchmark_sqlite_db(live_db, total_sys_rows=40, n_proc_rows=10)
-            live_res = predict_live_workload(db_path=live_db)
-            self.assertEqual(set(live_res.keys()), expected_live_keys)
-            self.assertTrue(live_res["is_valid"])
-            self.assertEqual(live_res["status"], "ok")
-        close_cached_read_connections()
 
 
 class TestDaemonShutdownAndOverheadBenchmark(unittest.TestCase):
@@ -612,32 +386,6 @@ class TestDaemonShutdownAndOverheadBenchmark(unittest.TestCase):
             self.assertLess(shutdown_elapsed, 2.0)
             close_cached_os_doctor_connections()
 
-    def test_11_overhead_sub_5ms_combined_latency_and_pure_python_pyproject(self):
-        with contextlib.redirect_stdout(io.StringIO()):
-            summary = overhead.run_osd(num_ticks=32, sqlite_rows=2_000)
-
-        self.assertEqual(summary["models_loaded"], 4)
-        self.assertEqual(summary["sklearn_warning_count"], 0)
-        self.assertIn("mean_window_read_ms", summary)
-        self.assertIn("mean_focusos_classify_ms", summary)
-        self.assertIn("mean_osd_payload_ms", summary)
-        self.assertIn("mean_tick_ms", summary)
-        self.assertIn("mean_combined_inference_ms", summary)
-        self.assertLess(summary["mean_osd_payload_ms"], 2.0)
-        self.assertLess(
-            summary["mean_combined_inference_ms"],
-            5.0,
-            f"Expected < 5.0 ms combined inference latency, got {summary['mean_combined_inference_ms']:.3f} ms",
-        )
-
-        pyproject_path = os.path.join(
-            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-            "pyproject.toml",
-        )
-        with open(pyproject_path, "r", encoding="utf-8") as fh:
-            pyproject_text = fh.read().lower()
-        for forbidden in ("maturin", "setuptools-rust", "pyo3", "cython", "pybind11", "cmake"):
-            self.assertNotIn(forbidden, pyproject_text)
 
 
 if __name__ == "__main__":

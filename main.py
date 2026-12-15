@@ -168,19 +168,12 @@ def main(ui_mode="browser"):
         print("Shutdown complete. Goodbye!")
 
 
-def run_profile_overhead(num_ticks: int = 40) -> dict:
-    """Benchmark OS Doctor startup warnings, per-tick latency, and RAM usage without launching the UI."""
+def run_profile_overhead(seconds: float = 15.0) -> int:
+    """Measure the daemon's CPU/RAM/disk cost (starting a temporary daemon if none is running)."""
     _reexec_in_venv_if_needed()
+    from overhead import main as overhead_main
 
-    try:
-        from overhead import ResourceProfiler, calculate_overhead
-    except ImportError:
-        _ensure_environment()
-        from overhead import ResourceProfiler, calculate_overhead
-
-    profiler = ResourceProfiler()
-    report = profiler.run_profile(calculate_overhead, num_ticks=num_ticks)
-    return report["result"]
+    return overhead_main(["--spawn", "--seconds", str(seconds), "--warmup", "10"])
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
@@ -190,7 +183,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--profile-overhead",
         action="store_true",
-        help="Run OS Doctor latency and memory overhead profiler and exit.",
+        help="Measure the daemon's CPU, RAM and disk overhead and exit.",
     )
     return parser
 
@@ -198,6 +191,6 @@ def build_arg_parser() -> argparse.ArgumentParser:
 if __name__ == "__main__":
     args = build_arg_parser().parse_args()
     if args.profile_overhead:
-        run_profile_overhead()
+        raise SystemExit(run_profile_overhead())
     else:
         main(args.ui)
