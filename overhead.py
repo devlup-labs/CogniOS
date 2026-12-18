@@ -1,8 +1,17 @@
+"""Measure CogniOS's own resource overhead.
+
+    python overhead.py              # sample the daemon's CPU/RAM until Ctrl+C
+    python overhead.py --cprofile   # cProfile the daemon (main thread only)
+
+Stop the installed service first (cognios stop) so two daemons don't run.
+"""
+import argparse
 import os
 import time
 import threading
 import psutil
-from test import run_osd  # Replace with your project's entry point
+
+from cognios_as_daemon import run_daemon
 
 class ResourceProfiler:
     def __init__(self, interval=0.1):
@@ -79,12 +88,13 @@ import cProfile
 import pstats
 import io
 
-def calculate_overhead():
+def calculate_overhead(target=run_daemon):
+    # Note: cProfile only sees the calling thread; the daemon's collectors run
+    # in worker threads, so the default ResourceProfiler mode is more useful.
     pr = cProfile.Profile()
     pr.enable()
-    
-    # Execute the target project or function
-    run_osd()
+
+    target()
     
     pr.disable()
     s = io.StringIO()
@@ -94,8 +104,12 @@ def calculate_overhead():
     print(s.getvalue())
 
 if __name__ == '__main__':
-    profiler = ResourceProfiler(interval=0.05)
+    parser = argparse.ArgumentParser(description="Measure CogniOS daemon overhead.")
+    parser.add_argument("--cprofile", action="store_true", help="profile with cProfile instead of sampling CPU/RAM")
+    args = parser.parse_args()
 
-    # FIX: Pass the function name directly without ()
-    # profiler.run_profile(run_osd) 
-    calculate_overhead()
+    if args.cprofile:
+        calculate_overhead()
+    else:
+        # The daemon stops on Ctrl+C (SIGINT) and the report is printed after.
+        ResourceProfiler(interval=0.05).run_profile(run_daemon)

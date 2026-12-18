@@ -40,7 +40,7 @@ def collect_layer2_metrics(prev_states=None, top_n=15):
     current_states = {}
     processed_snapshots = []
 
-    for proc in psutil.process_iter(['pid', 'ppid', 'name', 'num_threads', 'status', 'create_time']):
+    for proc in psutil.process_iter(['pid', 'ppid', 'name', 'status']):
         try:
             info = proc.info
             pid = info['pid']
@@ -49,57 +49,13 @@ def collect_layer2_metrics(prev_states=None, top_n=15):
                 continue
 
             mem_info = proc.memory_info()
-            mem_percent = proc.memory_percent()
-
-            try:
-                io = proc.io_counters()
-                read_bytes, write_bytes = io.read_bytes, io.write_bytes
-            except (psutil.AccessDenied, AttributeError):
-                read_bytes, write_bytes = 0, 0
-
-            try:
-                ctx = proc.num_ctx_switches()
-                ctx_vol = ctx.voluntary
-                ctx_invol = ctx.involuntary
-            except (psutil.AccessDenied, AttributeError):
-                ctx_vol, ctx_invol = 0, 0
-
-            try:
-                times = proc.cpu_times()
-                user_time, system_time = times.user, times.system
-            except (psutil.AccessDenied, AttributeError):
-                user_time, system_time = 0.0, 0.0
 
             try:
                 open_fds = proc.num_fds()
             except (psutil.AccessDenied, AttributeError):
                 open_fds = 0
 
-            try:
-                net_conn_count = len(proc.net_connections())
-            except (psutil.AccessDenied, AttributeError):
-                net_conn_count = 0
-
-            calc_read_rate = 0.0
-            calc_write_rate = 0.0
-            calc_ctx_vol_rate = 0.0
-            calc_ctx_invol_rate = 0.0
-            if pid in prev_states:
-                prev = prev_states[pid]
-                dt = current_time - prev['timestamp']
-                if dt > 0:
-                    calc_read_rate = max(0.0, (read_bytes - prev['read_bytes']) / dt)
-                    calc_write_rate = max(0.0, (write_bytes - prev['write_bytes']) / dt)
-                    calc_ctx_vol_rate = max(0.0, (ctx_vol - prev['ctx_vol']) / dt)
-                    calc_ctx_invol_rate = max(0.0, (ctx_invol - prev['ctx_invol']) / dt)
-
-            current_states[pid] = {
-                'read_bytes': read_bytes,
-                'write_bytes': write_bytes,
-                'ctx_vol': ctx_vol,
-                'ctx_invol': ctx_invol,
-                'timestamp': current_time,
-            }
+            current_states[pid] = {'timestamp': current_time}
 
             cpu_s = cpu_samples[pid]
             cpu_avg = round(sum(cpu_s) / len(cpu_s), 2)

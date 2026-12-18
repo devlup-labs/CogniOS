@@ -14,9 +14,11 @@ import time
 import json
 import math
 import random
+import html
 import re
 import signal
 import sqlite3
+import shutil
 import subprocess
 from datetime import datetime
 import pandas as pd
@@ -237,32 +239,74 @@ def start_daemon_process():
         return False, str(e)
 
 
-def stop_daemon_process():
-    """Stops cognios_as_daemon process."""
-    killed = 0
-    pid_file = os.path.join(BASE_DIR, ".cognios_daemon.pid")
-    if os.path.exists(pid_file):
-        try:
-            with open(pid_file, "r") as f:
-                d = json.load(f)
-                p = d.get("pid")
-                if p and psutil.pid_exists(p):
-                    os.kill(p, signal.SIGTERM)
-                    killed += 1
-            os.remove(pid_file)
-        except Exception:
-            pass
-
+def _find_daemon_processes():
+    """Daemon processes owned by this user, matched by script name or process title."""
+    found = []
+    me = os.getpid()
     for proc in psutil.process_iter(['pid', 'name', 'cmdline']):
         try:
+            if proc.pid == me:
+                continue
             cmd = " ".join(proc.info.get('cmdline') or [])
             name = proc.info.get('name') or ''
             if "cognios_as_daemon.py" in cmd or name == "cognios-daemon":
-                proc.terminate()
-                killed += 1
-        except Exception:
+                found.append(proc)
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
             pass
-    return True, f"Stopped {killed} daemon process(es)."
+    return found
+
+
+def stop_daemon_process(timeout=15.0):
+    """Stops the daemon gracefully.
+
+    The installed service uses Restart=on-failure, so killing its process
+    would just make systemd start it again. Stop the unit through systemd
+    first; then SIGTERM any daemon started by hand (e.g. from source), which
+    lets it mark a graceful shutdown in BlackBox. Only processes that ignore
+    SIGTERM for `timeout` seconds are killed.
+    """
+    stopped_unit = False
+    if shutil.which("systemctl"):
+        try:
+            active = subprocess.run(
+                ["systemctl", "--user", "is-active", "--quiet", "cognios.service"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5,
+            ).returncode == 0
+            if active:
+                stopped_unit = subprocess.run(
+                    ["systemctl", "--user", "stop", "cognios.service"],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout + 10,
+                ).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+    procs = _find_daemon_processes()
+    for proc in procs:
+        try:
+            proc.terminate()
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            pass
+    _, alive = psutil.wait_procs(procs, timeout=timeout)
+    for proc in alive:
+        try:
+            proc.kill()
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            pass
+
+    pid_file = os.path.join(BASE_DIR, ".cognios_daemon.pid")
+    try:
+        os.remove(pid_file)
+    except OSError:
+        pass
+
+    parts = []
+    if stopped_unit:
+        parts.append("stopped the cognios systemd service")
+    if procs:
+        parts.append(f"terminated {len(procs)} daemon process(es)")
+    if alive:
+        parts.append(f"force-killed {len(alive)} that ignored SIGTERM")
+    return True, ("Daemon " + ", ".join(parts) + ".") if parts else "Daemon was not running."
 
 
 # =====================================================================
@@ -1365,7 +1409,9 @@ def format_ai_response_to_html(md_text: str) -> str:
     if not md_text:
         return "<p style='color:#64748b;'>No AI analysis available.</p>"
     
-    text = md_text.strip()
+    # Escape first: the LLM output can quote process names and other text that
+    # any local program controls, and this HTML is rendered unsanitised.
+    text = html.escape(md_text.strip(), quote=False)
     text = re.sub(r"\*\*(.*?)\*\*", r"<strong>\1</strong>", text)
     
     lines = text.split("\n")

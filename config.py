@@ -76,7 +76,7 @@ RULE_SCORE_WEIGHT_PERSISTENCE = 0.10  # weight for temporal persistence
 
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
 GROQ_MODEL = os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b")
-BLACKBOX_DB_PATH = "blackbox/blackbox.db"
+BLACKBOX_DB_PATH = os.path.join(BASE_DIR, "blackbox", "blackbox.db")
 BLACKBOX_WINDOW_SEC = 1800  # 30 minutes
 BLACKBOX_PRUNE_INTERVAL_SEC = 60 # Run database cleanup once every 60 seconds
 BLACKBOX_CRASH_GAP_SEC = 30   # SIGKILL-only fallback, not the primary check
@@ -94,7 +94,7 @@ BLACKBOX_ZOMBIE_LIMIT  = 10   # limit for zombie processes
 BLACKBOX_TEMP_CRITICAL = 85.0 # critical temperature threshold
 BLACKBOX_SWAP_CRITICAL = 80.0 # critical swap usage threshold
 
-TRAINING_DATA_PATH = "blackbox/training_vectors.jsonl"
+TRAINING_DATA_PATH = os.path.join(BASE_DIR, "blackbox", "training_vectors.jsonl")
 COLLECT_INTERVAL_SEC = 30
 ROWS_PER_VECTOR = 120  # ~2 min of telemetry per feature vector
 ANOMALY_CHECK_INTERVAL_SEC = 120  # Isolation Forest check cadence
@@ -124,8 +124,11 @@ def save_config_overrides(updates: dict):
         except Exception:
             pass
     existing.update(updates)
-    with open(CONFIG_OVERRIDES_PATH, "w") as f:
+    # May contain the Groq API key: create it readable by the owner only.
+    fd = os.open(CONFIG_OVERRIDES_PATH, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
         json.dump(existing, f, indent=2)
+    os.chmod(CONFIG_OVERRIDES_PATH, 0o600)  # also tighten a file created by older versions
 
     # Update in-memory globals
     import config

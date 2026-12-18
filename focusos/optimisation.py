@@ -5,7 +5,7 @@ import sqlite3
 import time
 import sys
 import json
-import subprocess
+import resource
 import psutil
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -50,37 +50,49 @@ def get_cores():
         return [], []
 
 
-def get_active_network_interface() -> str:
-    """Detects primary active network interface."""
-    try:
-        if os.path.exists("/proc/net/route"):
-            with open("/proc/net/route") as f:
-                for line in f:
-                    fields = line.strip().split()
-                    if len(fields) >= 4 and fields[1] == '00000000' and int(fields[3], 16) & 2:
-                        return fields[0]
-    except Exception:
-        pass
-    
-    try:
-        stats = psutil.net_if_stats()
-        for iface, stat in stats.items():
-            if stat.isup and iface != 'lo':
-                return iface
-    except Exception:
-        pass
-    return "eth0"
+_CAP_SYS_NICE_BIT = 23
 
 
-def set_network_fair_queuing(enable: bool) -> bool:
-    """Configures tc fq_codel fair queuing for network latency optimization."""
+def _has_cap_sys_nice() -> bool:
+    """True if this process holds CAP_SYS_NICE in its effective capability set."""
     try:
-        interface = get_active_network_interface()
-        cmd = f"sudo tc qdisc add dev {interface} root fq_codel" if enable else f"sudo tc qdisc del dev {interface} root"
-        subprocess.run(cmd, shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
-        return True
-    except Exception:
-        return False
+        with open("/proc/self/status") as f:
+            for line in f:
+                if line.startswith("CapEff:"):
+                    return bool(int(line.split()[1], 16) & (1 << _CAP_SYS_NICE_BIT))
+    except (OSError, ValueError, IndexError):
+        pass
+    return False
+
+
+def get_min_settable_nice() -> int:
+    """Lowest nice value this process may set on processes it owns.
+
+    Any user may *raise* a process's nice value, but only root, CAP_SYS_NICE,
+    or a non-zero RLIMIT_NICE allows *lowering* it again. With RLIMIT_NICE = n
+    the floor is 20 - n; the default on most distros is n = 0, i.e. floor 20,
+    which means an unprivileged daemon can never lower a nice value at all.
+    """
+    if os.geteuid() == 0 or _has_cap_sys_nice():
+        return -20
+    try:
+        soft, _ = resource.getrlimit(resource.RLIMIT_NICE)
+        if soft == resource.RLIM_INFINITY:
+            return -20
+        return 20 - int(soft)
+    except (ValueError, OSError, AttributeError):
+        return 20
+
+
+def describe_privileges() -> str:
+    """One-line summary of what FocusOS is allowed to do, for logs and the UI."""
+    floor = get_min_settable_nice()
+    if floor <= -10:
+        return "full: can boost foreground and restore background priorities"
+    if floor <= 0:
+        return f"partial: can lower nice only down to {floor}; boosts below that are skipped"
+    return ("observe-only: no CAP_SYS_NICE / RLIMIT_NICE, so changed priorities could not be "
+            "restored; FocusOS will not modify any process")
 
 
 def apply_policy(policy_dict: dict, state: dict, conn=None) -> list[dict]:
@@ -99,6 +111,12 @@ def apply_policy(policy_dict: dict, state: dict, conn=None) -> list[dict]:
 
     target_nice = policy_dict.get("target_bucket_nice", 0)
     bg_nice = policy_dict.get("background_nice", 0)
+
+    # Only make changes we are allowed to undo. Raising nice is always
+    # permitted, but lowering it (boosting, or restoring a depressed process
+    # back to its original value) needs privilege. Without that check the
+    # background depression would stick after the workload ends.
+    min_nice = get_min_settable_nice()
     
     actions_log = []
     now = time.time()
@@ -128,7 +146,7 @@ def apply_policy(policy_dict: dict, state: dict, conn=None) -> list[dict]:
                 or match_process_to_bucket(p_name) == workload
             )
 
-            if is_target and target_nice != 0:
+            if is_target and target_nice != 0 and target_nice >= min_nice and old_nice >= min_nice:
                 new_nice = target_nice
                 # Save initial scheduling state before modification
                 save_original(proc, workload)
@@ -165,7 +183,7 @@ def apply_policy(policy_dict: dict, state: dict, conn=None) -> list[dict]:
                         "reason": str(e), "success": False
                     })
 
-            elif not is_target and bg_nice != 0 and old_nice < bg_nice:
+            elif not is_target and bg_nice != 0 and old_nice < bg_nice and old_nice >= min_nice:
                 new_nice = bg_nice
                 # Save initial scheduling state before modification
                 save_original(proc, workload)
@@ -200,10 +218,6 @@ def apply_policy(policy_dict: dict, state: dict, conn=None) -> list[dict]:
 
         except (psutil.NoSuchProcess, psutil.ZombieProcess, psutil.AccessDenied):
             continue
-
-    # Toggle fair queuing if video call
-    if workload == "VIDEO_CALL":
-        set_network_fair_queuing(True)
 
     return actions_log
 

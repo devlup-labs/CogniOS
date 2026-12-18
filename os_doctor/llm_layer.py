@@ -425,6 +425,47 @@ def parse_llm_response(raw_text: Optional[str]) -> dict:
         return {"cause": cleaned[:500], "suggested_action": ""}
 
 
+_ACTION_BY_ISSUE = {
+    "High CPU utilization": "Check whether that process is expected to be busy; lower its priority (renice) or stop it if it is runaway.",
+    "High memory utilization": "Watch that process's memory for steady growth (a leak); restart or close it if it keeps climbing.",
+    "Memory pressure (high swap usage)": "Close memory-heavy applications or add swap/RAM; the system is paging to disk.",
+    "High disk I/O": "Find the process doing heavy reads/writes (e.g. iotop) and pause it if it is not urgent.",
+    "Network anomaly": "Check connectivity and which process is using the network; retransmits point to a poor link.",
+    "Scheduler congestion": "Too many runnable tasks for the cores; reduce parallel jobs or deprioritise background work.",
+}
+
+
+def build_rule_based_explanation(issue: str, top_process: Optional[dict], top_metrics: list) -> dict:
+    """Plain-language cause/action built only from measured values.
+
+    Used when no LLM (Groq, Gemini or local Ollama) is reachable, so OS Doctor
+    stays useful without an API key and never invents numbers.
+    """
+    if top_process:
+        try:
+            value = f"{float(top_process.get('metric_value')):.1f}"
+        except (TypeError, ValueError):
+            value = "an unusual value"
+        cause = (f"{top_process.get('name')} (PID {top_process.get('pid')}) reached "
+                 f"{top_process.get('metric_label')} = {value}")
+    else:
+        cause = "No single process stood out; the anomaly is system-wide"
+
+    if top_metrics:
+        details = ", ".join(
+            f"{name} = {raw:.2f} ({scaled:+.1f} from baseline)"
+            for name, raw, scaled in top_metrics[:3]
+        )
+        cause += f". Most unusual system metrics: {details}."
+    else:
+        cause += "."
+
+    action = _ACTION_BY_ISSUE.get(
+        issue, "Review the processes and metrics above; no LLM was available for a detailed explanation."
+    )
+    return {"cause": cause, "suggested_action": action}
+
+
 # ---------------------------------------------------------------------------
 # Storage (unchanged)
 # ---------------------------------------------------------------------------
@@ -543,7 +584,11 @@ def process_alert(conn, alert_id, metadata_json, data_json):
     else:
         prompt = build_prompt(top_process, top_metrics)
         raw_response = call_gemma(prompt)
-        llm_fields = parse_llm_response(raw_response)
+        if raw_response is None:
+            # No LLM reachable: explain from the measured values instead.
+            llm_fields = build_rule_based_explanation(issue, top_process, top_metrics)
+        else:
+            llm_fields = parse_llm_response(raw_response)
         if raw_response is not None:
             # Only cache genuine successes — a failed call shouldn't be
             # "remembered" as the explanation for the whole cooldown window;

@@ -93,3 +93,20 @@ def train_all_workloads():
             continue
 
         train_isolation_forest_model(wid)
+
+
+if __name__ == "__main__":
+    import argparse
+
+    names = {w["name"]: wid for wid, w in WORKLOADS.items()}
+    parser = argparse.ArgumentParser(
+        description="Train OS Doctor Isolation Forest baselines from os_doctor.db "
+                    "(collect rows first with python -m os_doctor.collect_training)."
+    )
+    parser.add_argument("--workload", choices=sorted(names),
+                        help="train one workload; default trains every workload that has data")
+    args = parser.parse_args()
+    if args.workload:
+        train_isolation_forest_model(names[args.workload])
+    else:
+        train_all_workloads()
