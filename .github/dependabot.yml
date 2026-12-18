@@ -1,0 +1,28 @@
+# Keeps dependencies and CI actions patched. Security updates are raised as
+# soon as an advisory is published; regular version bumps are grouped weekly
+# so maintainers review one PR instead of many.
+version: 2
+updates:
+  - package-ecosystem: "uv"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    labels: ["dependencies"]
+    groups:
+      python-minor-and-patch:
+        update-types: ["minor", "patch"]
+    ignore:
+      # The committed OS Doctor models only load on scikit-learn 1.9.x.
+      # Bump it together with retraining the models (see os_doctor/README.md).
+      - dependency-name: "scikit-learn"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    labels: ["dependencies", "module: ci-docs"]
+    groups:
+      actions:
+        patterns: ["*"]

@@ -263,10 +263,10 @@ Single-row table (`id = 1`):
 From `config.py` (project root):
 
 ```python
-BLACKBOX_DB_PATH          = "blackbox/blackbox.db"
+BLACKBOX_DB_PATH          = os.path.join(BASE_DIR, "blackbox", "blackbox.db")
 BLACKBOX_WINDOW_SEC       = 1800   # Rolling retention window (30 min)
 BLACKBOX_CRASH_GAP_SEC    = 30     # Heartbeat gap threshold for crash detection
-GROQ_MODEL                = "qwen/qwen3.6-27b"
+GROQ_MODEL                = os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b")
 ```
 
 ### `.env`

@@ -19,7 +19,8 @@ Example:
 * OSDoctor
 * FocusOS
 * Blackbox
-* Research Engine
+* Installer / CLI (`install.sh`, `cognios`)
+* Tests / CI / Docs
 * Dashboard
 
 ---

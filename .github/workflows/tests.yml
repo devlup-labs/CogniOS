@@ -1,0 +1,53 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      # Blocks real errors only (syntax errors, undefined names, broken
+      # comparisons). Style rules can be enabled module by module later.
+      - name: Ruff (errors only)
+        run: pipx run ruff check --select E9,F63,F7,F82 --output-format github .
+      - name: Shell scripts parse
+        run: for f in *.sh; do bash -n "$f"; done
+
+  unittest:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      # Only what the tests import. The dashboard / desktop (Streamlit,
+      # PySide6) and LLM SDKs are not needed and are much slower to install.
+      - name: Install core dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install psutil numpy pandas "scikit-learn>=1.9,<1.10" joblib sqlalchemy python-dotenv requests
+
+      - name: Check syntax of every module
+        run: python -m compileall -q .
+
+      - name: Run unit tests
+        env:
+          PYTHONPATH: .
+        run: python -m unittest discover -v tests

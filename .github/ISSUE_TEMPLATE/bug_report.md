@@ -25,7 +25,8 @@ Example:
 * OSDoctor
 * FocusOS
 * Blackbox
-* Research Engine
+* Installer / CLI (`install.sh`, `cognios`)
+* Tests / CI / Docs
 * Dashboard
 
 ---
@@ -54,7 +55,9 @@ Describe what actually happens.
 
 ## Logs / Error Messages
 
-Paste any relevant logs, stack traces, or terminal output.
+Paste any relevant logs, stack traces, or terminal output. Useful sources:
+`cognios logs` (installed service), the files in `logs/` (running from source),
+and `dashboard.log`. Remove API keys and anything personal before pasting.
 
 ```text
 ```
@@ -71,10 +74,13 @@ If applicable, attach screenshots or screen recordings.
 
 Please provide the following information:
 
-* Operating System:
-* Programming Language / Version:
-* Browser (if applicable):
-* Other relevant details:
+* Distribution and version (e.g. Ubuntu 24.04):
+* Kernel (`uname -r`):
+* Python version (`python3 --version`, 3.11+ required):
+* How CogniOS runs: installed service (`install.sh`) / from source / WSL / VM / container
+* PSI available? (`cat /proc/pressure/cpu` works: yes / no)
+* CogniOS commit (`git rev-parse --short HEAD`, if from source):
+* UI: desktop window / browser (which one):
 
 ---
 
