@@ -316,6 +316,7 @@ This project follows the [Contributor Covenant](CODE_OF_CONDUCT.md). Please be r
 
 # Getting Help
 
+* **Quick questions and setup help:** our [Discord server](https://discord.gg/Y26FAsynyB). Post in the `#help` forum with a tag. Claim issues on GitHub, not on Discord.
 * **Questions about the code or an idea:** [GitHub Discussions](https://github.com/devlup-labs/CogniOS/discussions).
 * **Stuck on your assigned issue:** comment on the issue and mention @coderTanisha22.
 * **Security problems:** never in public; see [SECURITY.md](SECURITY.md).

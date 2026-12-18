@@ -1,5 +1,6 @@
 # Getting Help
 
+- **Quick questions / setup help / chat:** [Discord](https://discord.gg/Y26FAsynyB), `#help` forum
 - **How do I…? / ideas / design questions:** [GitHub Discussions](https://github.com/devlup-labs/CogniOS/discussions)
 - **Something is broken:** open a [bug report](https://github.com/devlup-labs/CogniOS/issues/new/choose) with your distro, kernel, Python version and logs (`cognios logs`).
 - **Security vulnerability:** do not post it publicly; follow [SECURITY.md](SECURITY.md).

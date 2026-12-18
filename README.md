@@ -4,6 +4,7 @@
 [![CodeQL](https://github.com/devlup-labs/CogniOS/actions/workflows/codeql.yml/badge.svg)](https://github.com/devlup-labs/CogniOS/actions/workflows/codeql.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)
+[![Discord](https://img.shields.io/badge/chat-Discord-5865F2?logo=discord&logoColor=white)](https://discord.gg/Y26FAsynyB)
 [![good first issues](https://img.shields.io/github/issues/devlup-labs/CogniOS/good%20first%20issue?label=good%20first%20issues)](https://github.com/devlup-labs/CogniOS/labels/good%20first%20issue)
 
 > **Disclaimer:** Non-commercial student project by DevlUp Labs, IIT Jodhpur. (see notice at the end).
@@ -332,6 +333,7 @@ Contributions are welcome, including during Social Winter of Code.
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) for setup, how to get an issue assigned, and the PR process.
 - Look for [`good first issue`](https://github.com/devlup-labs/CogniOS/labels/good%20first%20issue) and [`help wanted`](https://github.com/devlup-labs/CogniOS/labels/help%20wanted).
 - Larger project ideas are in [docs/ROADMAP.md](docs/ROADMAP.md).
+- Chat with the community on [Discord](https://discord.gg/Y26FAsynyB): ask in `#help`, follow `#announcements`. Issues are still claimed on GitHub.
 - Questions go to [Discussions](https://github.com/devlup-labs/CogniOS/discussions); see [SUPPORT.md](SUPPORT.md).
 - Please follow our [Code of Conduct](CODE_OF_CONDUCT.md). Report security issues privately as described in [SECURITY.md](SECURITY.md).
 - The maintainer and the review policy are listed in [MAINTAINERS.md](MAINTAINERS.md).
