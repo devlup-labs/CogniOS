@@ -281,6 +281,18 @@ Before submitting a Pull Request, verify that:
 
 Do not submit code that does not compile.
 
+## When CI fails
+
+Open the failed check and see **which step** failed:
+
+* **`Run unit tests`, `Ruff (errors only)`, `Shell scripts parse` or
+  `Check syntax of every module`:** your change broke something. Fix it and push again.
+* **`Run actions/checkout`, `Set up Python` or `Install core dependencies`,
+  with `503`, `500`, `timed out` or `Could not connect to server` in the
+  log:** GitHub (or PyPI) is having an outage, not your code. Check <https://www.githubstatus.com>, wait, then
+  re-run: **Checks → Re-run failed jobs** (or push an empty commit if you
+  can't re-run). Don't change your code to "fix" it.
+
 ---
 
 # Reporting Bugs
