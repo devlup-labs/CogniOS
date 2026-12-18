@@ -3,7 +3,9 @@
 psutil>=7.0.0
 numpy>=1.26.0
 pandas>=2.2.0
-scikit-learn>=1.4.0
+# The committed OS Doctor models are pickled with scikit-learn 1.9; other minor
+# versions may fail to load them (1.10 does). Retrain the models before bumping.
+scikit-learn>=1.9,<1.10
 joblib>=1.4.0
 xgboost>=2.0.0
 sqlalchemy>=2.0.0
@@ -22,3 +24,10 @@ plotly>=5.20.0
 matplotlib>=3.8.0
 seaborn>=0.13.0
 umap-learn>=0.5.5
+
+# Security floors for transitive dependencies (Dependabot alerts).
+# CogniOS requires Python >= 3.11 (Pillow 13 dropped 3.10).
+pillow>=13.0.0
+urllib3>=2.8.0
+certifi>=2026.10.18
+pyasn1>=0.6.5

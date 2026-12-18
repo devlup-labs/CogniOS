@@ -62,6 +62,10 @@ install_packages() {
     elif [[ "$manager" == pacman ]]; then
         pacman -S --needed --noconfirm "$@" || warn "Some system packages could not be installed."
     else
+        if [[ -z "${APT_UPDATED:-}" ]]; then
+            apt-get update -qq || warn "apt-get update failed; package lists may be stale."
+            APT_UPDATED=1
+        fi
         apt-get install -y --no-install-recommends "$@" || warn "Some system packages could not be installed."
     fi
 }
@@ -74,7 +78,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-COGNIOS_REPO="${COGNIOS_REPO:-OWNER/cognios}"
+COGNIOS_REPO="${COGNIOS_REPO:-devlup-labs/CogniOS}"
 COGNIOS_REF="${COGNIOS_REF:-main}"
 SCRIPT_DIR=""
 if [[ -n "$SCRIPT_PATH" && -f "$SCRIPT_PATH" ]]; then
@@ -84,7 +88,6 @@ fi
 if [[ "${COGNIOS_FORCE_DOWNLOAD:-0}" != "1" && -n "$SCRIPT_DIR" && -f "$SCRIPT_DIR/main.py" && -f "$SCRIPT_DIR/cognios_as_daemon.py" ]]; then
     SOURCE_DIR="$SCRIPT_DIR"
 else
-    [[ "$COGNIOS_REPO" != "OWNER/cognios" ]] || die "Set COGNIOS_REPO=owner/repository before installing from a downloaded script."
     command -v curl >/dev/null 2>&1 || die "curl is required to download CogniOS."
     command -v tar >/dev/null 2>&1 || die "tar is required to extract CogniOS."
     TEMP_DIR="$(mktemp -d)"
@@ -114,6 +117,29 @@ elif command -v apt-get >/dev/null 2>&1; then
 else
     warn "No supported package manager (dnf/apt/pacman) found; continuing without installing system packages."
 fi
+
+# CogniOS needs Python >= 3.11 (e.g. Pillow 13, which carries security fixes,
+# dropped 3.10). Prefer the newest interpreter available.
+pick_python() {
+    local candidate
+    for candidate in python3.13 python3.12 python3.11 python3; do
+        if command -v "$candidate" >/dev/null 2>&1 &&
+            "$candidate" -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
+            command -v "$candidate"
+            return 0
+        fi
+    done
+    return 1
+}
+
+if ! PYTHON_BIN="$(pick_python)"; then
+    if command -v apt-get >/dev/null 2>&1; then
+        say "Python 3.11 or newer is required; installing python3.11 from the distribution repositories..."
+        install_packages apt-get python3.11 python3.11-venv
+    fi
+    PYTHON_BIN="$(pick_python)" || die "Python 3.11 or newer is required. Install it (e.g. 'sudo apt install python3.11 python3.11-venv' or the deadsnakes PPA on Ubuntu) and run the installer again."
+fi
+say "Using $("$PYTHON_BIN" --version) at $PYTHON_BIN"
 
 if [[ -f "$TARGET_HOME/.config/systemd/user/cognios.service" ]]; then
     stop_user_daemon
@@ -153,7 +179,15 @@ VENV_PYTHON="$APP_DIR/.venv/bin/python"
 
 ensure_deps() {
     if [[ ! -x "$VENV_PYTHON" ]]; then
-        python3 -m venv "$APP_DIR/.venv"
+        local py
+        for py in python3.13 python3.12 python3.11 python3; do
+            if command -v "$py" >/dev/null 2>&1 &&
+                "$py" -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
+                "$py" -m venv "$APP_DIR/.venv"
+                break
+            fi
+        done
+        [[ -x "$VENV_PYTHON" ]] || { echo "CogniOS: Python 3.11 or newer is required." >&2; exit 1; }
     fi
     if ! "$VENV_PYTHON" -c "import psutil, streamlit" >/dev/null 2>&1; then
         echo "CogniOS: Installing Python dependencies into $APP_DIR/.venv ..."
@@ -208,8 +242,14 @@ chmod 755 /usr/local/bin/cognios
 ln -sf /usr/local/bin/cognios /usr/bin/cognios
 
 chown -R "$TARGET_USER:$TARGET_GROUP" /opt/cognios
+# Rebuild a virtualenv left over from an older (< 3.11) Python.
+if [[ -x /opt/cognios/.venv/bin/python ]] &&
+    ! /opt/cognios/.venv/bin/python -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
+    say "Rebuilding the virtual environment with $("$PYTHON_BIN" --version)..."
+    rm -rf /opt/cognios/.venv
+fi
 if [[ ! -x /opt/cognios/.venv/bin/python ]]; then
-    as_user python3 -m venv /opt/cognios/.venv
+    as_user "$PYTHON_BIN" -m venv /opt/cognios/.venv
 fi
 
 if ! as_user /opt/cognios/.venv/bin/python -m pip install -r /opt/cognios/requirements.txt; then
