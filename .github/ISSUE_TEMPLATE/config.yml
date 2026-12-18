@@ -5,6 +5,10 @@ contact_links:
   about: Please do not open a public issue. Report it privately instead.
   url: https://github.com/devlup-labs/CogniOS/security/advisories/new
 
+- name: 💬 Chat on Discord
+  about: Quick questions and setup help in the #help forum.
+  url: https://discord.gg/Y26FAsynyB
+
 - name: 💬 Questions & Discussions
   about: Ask questions or discuss ideas before creating a new issue.
   url: https://github.com/devlup-labs/CogniOS/discussions
