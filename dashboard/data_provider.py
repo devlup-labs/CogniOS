@@ -252,7 +252,8 @@ def _find_daemon_processes():
             if "cognios_as_daemon.py" in cmd or name == "cognios-daemon":
                 found.append(proc)
         except (psutil.NoSuchProcess, psutil.AccessDenied):
-            pass
+            # Process exited or belongs to another user: not our daemon.
+            continue
     return found
 
 
@@ -278,26 +279,30 @@ def stop_daemon_process(timeout=15.0):
                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout + 10,
                 ).returncode == 0
         except (OSError, subprocess.SubprocessError):
-            pass
+            # systemd unavailable or timed out: fall back to signalling below.
+            stopped_unit = False
 
     procs = _find_daemon_processes()
     for proc in procs:
         try:
             proc.terminate()
         except (psutil.NoSuchProcess, psutil.AccessDenied):
-            pass
+            # Already exited, or not ours to signal.
+            continue
     _, alive = psutil.wait_procs(procs, timeout=timeout)
     for proc in alive:
         try:
             proc.kill()
         except (psutil.NoSuchProcess, psutil.AccessDenied):
-            pass
+            # Exited between wait_procs() and kill().
+            continue
 
     pid_file = os.path.join(BASE_DIR, ".cognios_daemon.pid")
     try:
         os.remove(pid_file)
     except OSError:
-        pass
+        # No pid file (daemon ran under systemd) or already removed.
+        pid_file = None
 
     parts = []
     if stopped_unit:

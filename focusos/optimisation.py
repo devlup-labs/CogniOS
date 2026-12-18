@@ -61,7 +61,8 @@ def _has_cap_sys_nice() -> bool:
                 if line.startswith("CapEff:"):
                     return bool(int(line.split()[1], 16) & (1 << _CAP_SYS_NICE_BIT))
     except (OSError, ValueError, IndexError):
-        pass
+        # /proc unreadable or unexpected format: assume no capability.
+        return False
     return False
 
 
