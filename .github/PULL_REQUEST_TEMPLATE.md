@@ -2,6 +2,7 @@
 
 ## Related Issue
 
+<!-- Required. The issue must be assigned to you. -->
 Closes #
 
 ---
@@ -54,10 +55,10 @@ Describe the main changes introduced by this PR.
 
 Describe how you tested your changes.
 
-* [ ] Project builds successfully
+* [ ] `PYTHONPATH=. python -m unittest discover tests` passes locally
+* [ ] Tests added/updated for the new behaviour (or explained why not)
+* [ ] Ran the affected part for real (daemon / dashboard / installer), if applicable
 * [ ] Existing functionality verified
-* [ ] New functionality tested
-* [ ] Tests added/updated (if applicable)
 
 Additional testing details:
 
@@ -82,6 +83,10 @@ Before requesting a review, confirm the following:
 * [ ] My changes do not introduce unnecessary files or dependencies.
 * [ ] The project builds successfully.
 * [ ] This Pull Request addresses a single feature or bug.
+* [ ] The linked issue is assigned to me.
+* [ ] No secrets, API keys, databases (`*.db`) or logs are included.
+* [ ] If this touches process priorities, `install.sh`/`uninstall.sh`, the systemd unit or anything run with `sudo`, I described the impact on users' systems below.
+* [ ] If I used AI tools for a significant part, I said so below and I understand every change.
 
 ---
 

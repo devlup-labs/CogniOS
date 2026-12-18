@@ -6,14 +6,14 @@
 
 ## 1. Introduction
 
-OSDoctor is an intelligent observability system that continuously monitors operating system telemetry, detects abnormal system behavior using machine learning (Isolation Forest), identifies the likely root cause using a local LLM engine (Ollama Gemma 2b), and explains issues in clear natural language. Its objective is to answer the question: *"Why is my laptop slow right now?"*
+OSDoctor is an intelligent observability system that continuously monitors operating system telemetry, detects abnormal system behavior using machine learning (Isolation Forest), identifies the likely root cause with an LLM (Groq, falling back to Gemini, then a local Ollama, then a rule-based explanation that needs no LLM), and explains issues in clear natural language. Its objective is to answer the question: *"Why is my laptop slow right now?"*
 
 ---
 
 ## 2. Objectives
 
 - Monitor real-time system and process telemetry.
-- Detect system anomalies automatically using Isolation Forest ML with an explicit decision threshold (`score <= -0.1`).
+- Detect system anomalies automatically using a per-workload Isolation Forest (a sample is anomalous when `predict() == -1`, i.e. it falls in the model's 1% contamination tail).
 - Identify root causes of system performance degradation (CPU spikes, memory leaks, high swap, disk I/O bottlenecks).
 - Explain technical system faults in simple, human-readable language.
 - Provide dynamic AI confidence ratings (50% – 99%) and actionable remediation steps.
@@ -35,19 +35,19 @@ Feature Vector (System + Process Metrics)
         ▼
 Isolation Forest Predictor (i_forest_predict.py)
         │
-        ├── Score > -0.1 (Normal System State)
+        ├── predict() == 1 (Normal System State)
         │      │
         │      ▼
         │   Continue Monitoring
         │
-        └── Score <= -0.1 (Anomaly Detected)
+        └── predict() == -1 (Anomaly Detected)
                │
                ▼
          alerts.db (alerts table)
                │
                ▼
         LLM Explanation Layer (llm_layer.py)
-        [Tier 1: Ollama gemma2:2b | Tier 2: Gemini API]
+        [Groq → Gemini → local Ollama → rule-based fallback]
                │
                ▼
          alerts.db (diagnoses table)
@@ -62,13 +62,41 @@ Isolation Forest Predictor (i_forest_predict.py)
 
 ```text
 os_doctor/
-│── _init_.py             # Marks the directory as a Python package
-│── featuring.py          # Feature engineering and preprocessing
-│── i_forest.py           # Isolation Forest model implementation
-│── groq_diagnosis.py     # LLM integration, baseline selection, and response generation
-│── streamlit.py          # Streamlit web application
-│── README.md             # Project overview and setup guide
+│── __init__.py           # Marks the directory as a Python package
+│── featuring.py          # 24-feature extraction and RobustScaler helpers
+│── collect_training.py   # Records training rows for one workload baseline
+│── i_forest_train.py     # Trains one Isolation Forest + scaler per workload
+│── i_forest_predict.py   # Live anomaly detection loop (run by the daemon)
+│── alerts_db.py          # alerts.db storage
+│── llm_layer.py          # Diagnosis: LLM explanation, rule-based fallback, severity
+│── models/               # Trained iso_forest_<workload>.joblib + scaler_<workload>.joblib
+│── README.md             # This file
 ```
+
+## 5. Training a Workload Baseline
+
+`browsing`, `coding` and `gaming` baselines ship in `models/`; `idle` does not, so
+idle periods are currently scored against the `coding` baseline. Baselines are
+machine-specific, so retraining on your own hardware also gives better results.
+
+1. Start the daemon (`python cognios_as_daemon.py`) and leave it running for at
+   least 2 minutes so there is enough telemetry history.
+2. While doing only the named activity, record rows (aim for 30+ minutes):
+
+   ```bash
+   python -m os_doctor.collect_training --workload idle      # or browsing / coding / gaming
+   ```
+
+3. Train (writes `models/iso_forest_<workload>.joblib` and `models/scaler_<workload>.joblib`):
+
+   ```bash
+   python -m os_doctor.i_forest_train --workload idle        # omit --workload to train all
+   ```
+
+4. Restart the daemon so it loads the new model.
+
+Training warns if fewer than 256 rows were collected, or if a feature never
+changed (the model cannot detect anomalies in a constant feature).
 
 # `featuring.py`
 
@@ -98,7 +126,7 @@ This module bridges transactional database storage and in-memory multi-dimension
 
 ### 3. `build_unified_vectors`
 
-- **Description:** Combines the three individual vectors recieved above and handles what to feed into i_forest.py and what to feed to groq_diagnosis.
+- **Description:** Combines the three individual vectors recieved above and handles what to feed into the Isolation Forest (`i_forest_predict.py`) and what to pass on to `llm_layer.py`.
 - **Input:**
   - `sys_vec, ram_vec, cpu_vec` (pd.DataFrame): Raw process telemetry DataFrame containing compressed or stringified JSON arrays.
 - **Output:**
@@ -120,20 +148,20 @@ This module bridges transactional database storage and in-memory multi-dimension
 
 # `i_forest_train.py`
 
-**Description:** Handles offline/batch training for OSDoctor's anomaly detection model. It queries historical telemetry datasets from SQLite, trains an unsupervised Isolation Forest model, and serializes the trained artifacts (scaler.joblib and iso_forest_model.joblib) for real-time inference.
+**Description:** Handles offline training of OSDoctor's per-workload anomaly detection models. For each workload it reads that workload's table from `os_doctor.db`, fits a RobustScaler and an Isolation Forest, and saves `scaler_<workload>.joblib` and `iso_forest_<workload>.joblib`. Run it with `python -m os_doctor.i_forest_train [--workload NAME]`.
 
-## 1. `train_isolation_forest_model()`
-**Description:** Connects to the local SQLite database to fetch the training telemetry dataset, preprocesses and scales feature vectors, fits an Isolation Forest model, and persists the model and scaler artifacts to disk.
+## 1. `train_isolation_forest_model(workload_id)`
+**Description:** Loads the workload's training table, scales the 24 features, fits an Isolation Forest, and persists the model and scaler.
 
-- **Inputs:** None (reads directly from os_doctor_train table in os_doctor.db).
-- **Outputs:** None (side-effect function: saves scaler.joblib and iso_forest_model.joblib files to disk).
+- **Inputs:** `workload_id` (0 = idle, 1 = browsing, 2 = coding, 3 = gaming; see `WORKLOADS` in `config.py`).
+- **Outputs:** None (side effect: saves the workload's scaler and model files in `os_doctor/models/`).
 
 **Workflow:**
-- Establishes a database engine via sqlalchemy and loads os_doctor_train table into a Pandas DataFrame.
-- Applies explicit column naming matching expected_columns and removes non-feature metadata (id, timestamp).
-- Cleans missing values (dropna()).
-- Standardizes feature vectors using StandardScaler to ensure uniform feature weight distribution.Configures and fits IsolationForest hyperparameters ($n\_estimators=100$, $contamination=0.01$, $max\_samples=256$, $max\_features=7$).
-- Exports scaler.joblib and iso_forest_model.joblib using joblib.dump().
+- Loads the workload's table (e.g. `os_doctor_train_i`) from `os_doctor.db` with sqlalchemy.
+- Selects the 24 `ML_FEATURES` by name (dropping `id`, `timestamp`) and fills missing values with 0.0.
+- Warns about too few rows (< 256) and about features that never varied.
+- Scales with `RobustScaler` (median/IQR), then fits `IsolationForest(n_estimators=100, contamination=0.01, max_samples=min(256, rows), max_features=5)`.
+- Saves both artifacts with `joblib.dump()`.
 
 # `i_forest_predict.py`
 **Description:** Implements the real-time inference loop for OSDoctor's anomaly detection engine. It continuously pulls engineered telemetry data from the database, applies feature scaling, evaluates system behavior using the pre-trained Isolation Forest model, and records detected performance anomalies for downstream diagnostic analysis.
@@ -147,7 +175,7 @@ This module bridges transactional database storage and in-memory multi-dimension
 
 **Workflow:**
 
-- Loads iso_forest_model.joblib and scaler.joblib into memory.
+- Loads every available `iso_forest_<workload>.joblib` / `scaler_<workload>.joblib` pair and, each tick, uses the one matching FocusOS's current workload (falling back to `coding`).
 
 - Fetches incoming raw telemetry feature vectors and process metadata.
 
@@ -157,4 +185,11 @@ This module bridges transactional database storage and in-memory multi-dimension
 
 Upon anomaly detection, packages both raw (human-readable) and scaled metric payloads into the alerts table for the LLM explanation layer and dashboard.
 
-# `groq_diagnosis.py`
+# `llm_layer.py`
+**Description:** Runs in the daemon and turns each new row in the `alerts` table into a row in the `diagnoses` table.
+
+- Rebuilds the top CPU/RAM process table from the alert's metadata and picks the single worst offender.
+- Ranks system metrics by how far they deviate from the baseline (scaled value).
+- Computes the issue label, severity and confidence with fixed rules, so they are consistent every time.
+- Asks an LLM for a one-sentence cause and one suggested action: Groq (`GROQ_API_KEY`, `GROQ_MODEL`), then Gemini (`GEMINI_API_KEY`), then a local Ollama. If none answers, `build_rule_based_explanation()` writes the cause from the measured values only.
+- Caches explanations for 5 minutes per (process, score) so repeated alerts don't re-call the API, and sends a desktop notification for High/Critical diagnoses (rate-limited).

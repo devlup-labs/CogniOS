@@ -1,5 +1,11 @@
 # CogniOS
 
+[![tests](https://github.com/devlup-labs/CogniOS/actions/workflows/tests.yml/badge.svg)](https://github.com/devlup-labs/CogniOS/actions/workflows/tests.yml)
+[![CodeQL](https://github.com/devlup-labs/CogniOS/actions/workflows/codeql.yml/badge.svg)](https://github.com/devlup-labs/CogniOS/actions/workflows/codeql.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)
+[![good first issues](https://img.shields.io/github/issues/devlup-labs/CogniOS/good%20first%20issue?label=good%20first%20issues)](https://github.com/devlup-labs/CogniOS/labels/good%20first%20issue)
+
 > **Disclaimer:** Non-commercial student project by DevlUp Labs, IIT Jodhpur. (see notice at the end).
 
 ### Intelligent OS Observability, Anomaly Diagnosis, Dynamic Workload Prioritization & Crash Forensics Platform
@@ -15,8 +21,8 @@ Modern operating systems expose vast amounts of telemetry (`/proc/stat`, `/proc/
 **CogniOS** closes this loop through a unified, modular daemon and interactive dashboard:
 
 1. **Collects** multi-layer system and per-process telemetry every second into concurrent SQLite WAL databases.
-2. **Classifies** the active user workload (`IDLE`, `BROWSING`, `CODING`, `COMPILATION`, `MEDIA_PROCESSING`, `GAMING`, `VIDEO_CALL`) using a hybrid Deterministic Rule Engine and **XGBoost** classifier.
-3. **Optimizes** scheduling responsiveness under CPU contention by dynamically adjusting Linux `nice` values (`-10` to `+7`) for foreground vs. background processes and automatically restoring original priorities when the workload finishes.
+2. **Classifies** the active user workload (`IDLE`, `BROWSING`, `CODING`, `COMPILATION`, `MEDIA_PROCESSING`, `GAMING`, `VIDEO_CALL`) using a Deterministic Rule Engine, assisted by an **XGBoost** classifier for `idle`, `browsing`, `coding` and `video_call`.
+3. **Optimizes** scheduling responsiveness under CPU contention by dynamically adjusting Linux `nice` values (`-10` to `+7`) for foreground vs. background processes and automatically restoring original priorities when the workload finishes. It only makes changes it is allowed to undo (see [Privileges](#privileges-for-focusos)).
 4. **Diagnoses** abnormal system behavior using workload-specific **Isolation Forest** models (`RobustScaler` IQR baselines across 24 kernel & PSI features) paired with **Groq LLM** root-cause analysis and rate-limited desktop notifications.
 5. **Records** a rolling 30-minute **BlackBox** flight recorder with heartbeat crash detection, Z-score anomaly timelines, causal forensic chains, and interactive AI post-mortem synthesis.
 
@@ -25,8 +31,8 @@ Modern operating systems expose vast amounts of telemetry (`/proc/stat`, `/proc/
 ## Key Features
 
 - **Dual-Layer Linux Telemetry Collector**: 1-second system-wide metrics (`layer1_system.py`) including Linux Pressure Stall Information (`/proc/pressure/cpu`, `memory`, `io`), `/proc/vmstat` page faults & direct reclaim, TCP retransmissions, thermal sensors, and top process peak/gradient tracking (`layer2_process.py`).
-- **OS Doctor (Workload-Aware Anomaly Detection & AI Triage)**: Pre-trained per-workload **Isolation Forest** models (`idle`, `browsing`, `coding`, `gaming`) over 24 engineered features, combined with deterministic IQR baseline-deviation scoring and **Groq API** (`llama-3.3-70b-versatile`) root-cause explanations.
-- **FocusOS (Adaptive Workload Classification & Scheduling Engine)**: Hybrid **XGBoost** + deterministic attribution engine with a 4-state lifecycle (`SEARCHING -> CANDIDATE -> CONFIRMED -> RESTORING`), safety-gated Linux `nice` priority boosting/throttling, and guaranteed priority rollback (`process_state.json`).
+- **OS Doctor (Workload-Aware Anomaly Detection & AI Triage)**: Per-workload **Isolation Forest** baselines (`browsing`, `coding`, `gaming` ship pre-trained; `idle` is trained locally) over 24 engineered features, with **Groq API** root-cause explanations and a deterministic fallback when no LLM is configured.
+- **FocusOS (Adaptive Workload Classification & Scheduling Engine)**: Hybrid **XGBoost** + deterministic attribution engine with a state machine (`IDLE -> OBSERVING -> CONFIRMED -> OPTIMIZED -> RESTORING`), safety-gated Linux `nice` priority boosting/throttling, and crash-safe priority rollback (`process_state_registry` table).
 - **BlackBox Recorder (30-Minute Flight Recorder & Crash Forensics)**: Circular SQLite WAL buffer (`blackbox.db`) with daemon heartbeat tracking, systemd journal crash correlation, Z-score (`σ`) anomaly detection, causal event chain reconstruction, and interactive **Groq AI Synthesis**.
 - **Responsive Unified Dashboard (Browser & Native Desktop Shell)**: Cyberpunk dark UI built with **Streamlit** + **Plotly** and wrapped in a native **PySide6 (`QWebEngineView`)** desktop application (`main.py --ui desktop` or `--ui browser`), fully responsive across full-screen and tiled Wayland/X11 window managers.
 - **Smart Desktop Notifications**: Rate-limited `notify-send` alerts for critical resource thresholds, FocusOS priority adjustments, unexpected crash recoveries, and OS Doctor anomaly diagnoses.
@@ -128,13 +134,13 @@ Gathers low-overhead telemetry directly from the Linux kernel and `psutil`:
 
 ### 2. OS Doctor (`os_doctor/`)
 Detects and explains performance anomalies relative to the user's current activity:
-- **Workload-Specific Isolation Forests (`i_forest_predict.py`)**: Dynamically switches between 4 trained Isolation Forest models and `RobustScaler` baselines (`idle`, `browsing`, `coding`, `gaming`) based on FocusOS's live workload classification.
-- **Groq LLM & Rule Diagnosis (`llm_layer.py`, `rule_diagnosis.py`)**: Correlates the worst-offending process (`CPU peak %` or `RAM peak MB`) with the most deviant system metrics (in IQR units) and queries **Groq (`llama-3.3-70b-versatile`)** to produce human-readable root causes and actionable remediation steps.
+- **Workload-Specific Isolation Forests (`i_forest_predict.py`)**: Dynamically switches between Isolation Forest models and `RobustScaler` baselines (`idle`, `browsing`, `coding`, `gaming`) based on FocusOS's live workload classification. `browsing`, `coding` and `gaming` are committed; train `idle` (or retrain any baseline on your own machine) with `collect_training.py` and `i_forest_train.py` — see [`os_doctor/README.md`](os_doctor/README.md). A missing baseline falls back to `coding`.
+- **LLM Diagnosis with Rule-Based Fallback (`llm_layer.py`)**: Correlates the worst-offending process (`CPU peak %` or `RAM peak MB`) with the most deviant system metrics (in IQR units) and asks **Groq** (then Gemini, then a local Ollama) for a root cause and remediation. Severity and confidence are computed deterministically; if no LLM is reachable, the explanation is built from the measured values alone.
 
 ### 3. FocusOS (`focusos/`)
 Classifies active workloads and adapts Linux process scheduling priorities:
-- **Hybrid Classification (`models/classifier.py`, `rules/rule_engine.py`)**: Combines an **XGBoost** model trained on system telemetry with deterministic process-signature attribution (`COMPILATION`, `CODING`, `GAMING`, `MEDIA_PROCESSING`, `VIDEO_CALL`, `BROWSING`, `IDLE`).
-- **Safety-Gated State Machine (`state_manager.py`, `optimisation.py`)**: Requires consecutive persistence cycles (`SEARCHING -> CANDIDATE -> CONFIRMED`) and CPU contention before adjusting process `nice` values (`-10` to `-5` for foreground toolchains; `+5` to `+7` for background noise). Automatically rolls back all modified PIDs on workload exit or Emergency Stop.
+- **Hybrid Classification (`models/classifier.py`, `rules/rule_engine.py`)**: Deterministic process-signature attribution covers all seven workloads (`COMPILATION`, `CODING`, `GAMING`, `MEDIA_PROCESSING`, `VIDEO_CALL`, `BROWSING`, `IDLE`). An **XGBoost** model over 22 telemetry features (classes: `idle`, `browsing`, `coding`, `video_call`) adds evidence and takes over only when no process signature is strong.
+- **Safety-Gated State Machine (`state_manager.py`, `optimisation.py`)**: Requires consecutive persistence cycles (`OBSERVING -> CONFIRMED`) and CPU contention (≥35%) before adjusting process `nice` values (`-10` to `-5` for foreground toolchains; `+3` to `+7` for background noise). Automatically rolls back all modified PIDs on workload exit, daemon shutdown or Emergency Stop.
 
 ### 4. BlackBox Recorder (`blackbox/`)
 Acts as the system's flight recorder for crash recovery and post-mortem forensics:
@@ -157,7 +163,7 @@ Interactive cyber-observability interface with 4 specialized views:
 CogniOS/
 ├── blackbox/                   # 30-minute rolling flight recorder & crash replay engine
 │   ├── heartbeat.py            # Daemon heartbeat tracking & unclean shutdown detection
-│   ├── llm_narrative.py        # Groq LLM crash narrative & interactive forensic Q&A
+│   ├── nl_query.py             # Groq natural-language forensic Q&A over recorded telemetry
 │   ├── recorder.py             # Circular SQLite WAL telemetry writer (30-min window)
 │   └── replay.py               # Post-crash timeline reconstruction & statistical summary
 ├── collectors/                 # Multi-layer Linux telemetry collectors
@@ -175,19 +181,20 @@ CogniOS/
 ├── focusos/                    # Workload classification & dynamic nice priority optimization
 │   ├── models/                 # Trained XGBoost workload classifier & feature encoders
 │   ├── rules/                  # Deterministic process-signature attribution rules
-│   ├── state_manager.py        # 4-state workload lifecycle state machine
+│   ├── state_manager.py        # Workload lifecycle state machine (persistence, cooldown)
 │   ├── policy.py               # Per-workload nice priority policies
-│   ├── optimisation.py         # Safe os.setpriority execution & rollback engine
+│   ├── optimisation.py         # Privilege-aware nice/affinity/ionice changes
 │   └── process_state.py        # Persistent tracking of modified PIDs for crash-safe rollback
 ├── os_doctor/                  # Workload-aware anomaly detection & AI root-cause engine
-│   ├── models/                 # Trained Isolation Forest & RobustScaler per workload (0..3)
+│   ├── models/                 # Trained Isolation Forest & RobustScaler per workload
 │   ├── featuring.py            # 24-feature extraction & scaling pipeline
 │   ├── i_forest_predict.py     # Continuous workload-adaptive anomaly detection loop
-│   ├── llm_layer.py            # Groq LLM root-cause diagnosis & cooldown cache
-│   ├── rule_diagnosis.py       # Deterministic IQR baseline-deviation diagnosis engine
+│   ├── llm_layer.py            # LLM root-cause diagnosis, rule-based fallback & cooldown cache
+│   ├── collect_training.py     # Record training rows for one workload baseline
+│   ├── i_forest_train.py       # Train Isolation Forest baselines
 │   └── alerts_db.py            # SQLite WAL interface for alerts and diagnoses
-├── packaging/linux/            # Linux CLI wrapper (cognios), desktop entry & systemd unit
-├── tests/                      # Unit test suite
+├── docs/                       # Roadmap / project ideas and reports
+├── tests/                      # Unit test suite (run in CI on every PR)
 ├── cognios_as_daemon.py        # Concurrent background daemon orchestrating all 6 worker threads
 ├── main.py                     # Unified launcher (--ui desktop | --ui browser)
 ├── notifier.py                 # Desktop notification dispatcher (notify-send)
@@ -204,12 +211,12 @@ CogniOS/
 
 | Layer | Technology |
 | :--- | :--- |
-| **Core Language** | Python 3.10+ |
+| **Core Language** | Python 3.11+ |
 | **OS & Kernel Telemetry** | Linux `/proc` (`stat`, `vmstat`, `pressure/*`, `net/snmp`), `psutil` |
 | **Storage Engine** | SQLite 3 in Write-Ahead Logging (`WAL`) mode |
 | **Workload Classification** | XGBoost, scikit-learn, Deterministic Rule Attribution |
 | **Anomaly Detection** | Workload-Specific Isolation Forests & `RobustScaler` (scikit-learn, joblib) |
-| **AI Explainability & Synthesis** | Groq Cloud API (`llama-3.3-70b-versatile`, `llama-3.1-8b-instant`) with Gemini / Ollama fallback |
+| **AI Explainability & Synthesis** | Groq Cloud API (model set by `GROQ_MODEL`) with Gemini / Ollama fallback and a no-LLM rule-based fallback |
 | **Frontend & Desktop UI** | Streamlit, Plotly, PySide6 (`QtWebEngineWidgets`) |
 | **System Integration** | `systemd` user service, `os.setpriority`, `libnotify` (`notify-send`) |
 
@@ -268,15 +275,18 @@ Create a `.env` file in the project root (or configure it directly from the **Si
 
 ```env
 GROQ_API_KEY=gsk_your_groq_api_key_here
+# Optional: any chat model available on your Groq account (default is set in config.py)
 GROQ_MODEL=llama-3.3-70b-versatile
 ```
+
+Everything works without a key: OS Doctor then explains anomalies from the measured values, and only the BlackBox natural-language Q&A is unavailable.
 
 #### 3. Start the Daemon and UI
 
 CogniOS separates the **background telemetry daemon** from the **dashboard UI**:
 
 ```bash
-python3 -m venv .venv
+python3 -m venv .venv          # needs Python 3.11+ (on Ubuntu 22.04: sudo apt install python3.11 python3.11-venv, then python3.11 -m venv .venv)
 source .venv/bin/activate
 pip install -r requirements.txt
 
@@ -293,17 +303,44 @@ python main.py --ui browser
 
 ---
 
+### Privileges for FocusOS
+
+Any user can *raise* a process's `nice` value, but *lowering* it — boosting the foreground workload, or restoring a background process afterwards — needs root, `CAP_SYS_NICE`, or a raised `RLIMIT_NICE`. FocusOS checks this at startup (logged as `FocusOS privileges: ...`) and only makes changes it can undo:
+
+| Daemon runs with | What FocusOS does |
+| :--- | :--- |
+| Normal user (default install, `ulimit -e` = 0) | Observe-only: classifies and logs, changes no priorities |
+| `RLIMIT_NICE` = n ≥ 20 (`ulimit -e`) | Deprioritises background work and restores it; applies a boost only if its value is ≥ `20 - n` (e.g. n = 30 allows `-10`) |
+| root or `CAP_SYS_NICE` | Full policy: boosts foreground (`-10`/`-5`) and deprioritises background |
+
+---
+
 ## Running Tests
 
 ```bash
-PYTHONPATH=. .venv/bin/python -m unittest discover tests
+PYTHONPATH=. python -m unittest discover tests
 ```
+
+The tests need only the core packages (`psutil numpy pandas scikit-learn joblib sqlalchemy python-dotenv requests`) and run on every pull request via GitHub Actions.
+
+---
+
+## Contributing
+
+Contributions are welcome, including during Social Winter of Code.
+
+- Read [CONTRIBUTING.md](CONTRIBUTING.md) for setup, how to get an issue assigned, and the PR process.
+- Look for [`good first issue`](https://github.com/devlup-labs/CogniOS/labels/good%20first%20issue) and [`help wanted`](https://github.com/devlup-labs/CogniOS/labels/help%20wanted).
+- Larger project ideas are in [docs/ROADMAP.md](docs/ROADMAP.md).
+- Questions go to [Discussions](https://github.com/devlup-labs/CogniOS/discussions); see [SUPPORT.md](SUPPORT.md).
+- Please follow our [Code of Conduct](CODE_OF_CONDUCT.md). Report security issues privately as described in [SECURITY.md](SECURITY.md).
+- The maintainer and the review policy are listed in [MAINTAINERS.md](MAINTAINERS.md).
 
 ---
 
 ## License
 
-This project is released under the **MIT License**.
+This project is released under the [MIT License](LICENSE).
 
 ---
 >

@@ -132,6 +132,7 @@ class TestRuleEngine(unittest.TestCase):
 
         with patch("psutil.process_iter", return_value=[proc_target, proc_bg]), \
              patch("focusos.optimisation.is_protected", return_value=False), \
+             patch("focusos.optimisation.get_min_settable_nice", return_value=-20), \
              patch("focusos.optimisation.save_original", return_value=True):
 
             state = {"workload": "COMPILATION", "target_pids": [201]}
@@ -147,6 +148,46 @@ class TestRuleEngine(unittest.TestCase):
             self.assertEqual(proc_bg.nice(), 7)
             self.assertTrue(any(a["pid"] == 201 and "nice -> -10" in a["action"] for a in actions))
             self.assertTrue(any(a["pid"] == 202 and "depress_nice -> 7" in a["action"] for a in actions))
+
+    def test_08_apply_policy_unprivileged_is_noop(self):
+        """Without CAP_SYS_NICE nothing is changed, because nothing could be restored."""
+        from unittest.mock import patch, MagicMock
+        from focusos.optimisation import apply_policy
+
+        procs = []
+        for pid, name in ((301, "gcc"), (302, "spotify")):
+            p = MagicMock()
+            p.pid = pid
+            p.info = {"pid": pid, "name": name}
+            p.nice.return_value = 0
+            procs.append(p)
+
+        with patch("psutil.process_iter", return_value=procs), \
+             patch("focusos.optimisation.is_protected", return_value=False), \
+             patch("focusos.optimisation.get_min_settable_nice", return_value=20), \
+             patch("focusos.optimisation.save_original") as save:
+            policy = {"workload": "COMPILATION", "target_bucket_nice": -10, "background_nice": 7}
+            actions = apply_policy(policy, {"workload": "COMPILATION", "target_pids": [301]})
+
+        self.assertEqual(actions, [])
+        save.assert_not_called()
+        for p in procs:
+            for call in p.nice.call_args_list:
+                self.assertEqual(call.args, (), "nice() must only be read, never set")
+
+    def test_08b_min_settable_nice_follows_rlimit(self):
+        from unittest.mock import patch
+        import resource
+        from focusos import optimisation as opt
+
+        with patch("os.geteuid", return_value=1000), \
+             patch.object(opt, "_has_cap_sys_nice", return_value=False):
+            with patch("resource.getrlimit", return_value=(0, 0)):
+                self.assertEqual(opt.get_min_settable_nice(), 20)
+            with patch("resource.getrlimit", return_value=(30, 30)):
+                self.assertEqual(opt.get_min_settable_nice(), -10)
+        with patch("os.geteuid", return_value=0):
+            self.assertEqual(opt.get_min_settable_nice(), -20)
 
     def test_09_workload_switch_transition(self):
         """Test that switching workloads while in OPTIMIZED state triggers RESTORING before OBSERVING/CONFIRMED."""

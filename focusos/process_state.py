@@ -17,6 +17,35 @@ except ImportError:
 _registry = {}
 
 
+def _ionice_to_pair(io):
+    """Normalise an ionice value (psutil pionice, list, JSON text) to [ioclass, value] or None."""
+    if io is None or io == "":
+        return None
+    if hasattr(io, "ioclass"):
+        return [int(io.ioclass), int(io.value or 0)]
+    if isinstance(io, str):
+        try:
+            io = json.loads(io)
+        except ValueError:
+            return None  # legacy str(pionice(...)) rows cannot be parsed back
+    if isinstance(io, (list, tuple)) and len(io) == 2:
+        return [int(io[0]), int(io[1] or 0)]
+    return None
+
+
+def _apply_ionice(proc, io) -> None:
+    pair = _ionice_to_pair(io)
+    if pair is None:
+        return
+    ioclass, value = pair
+    if ioclass == 0:          # IOPRIO_CLASS_NONE takes no level
+        proc.ionice(0)
+    elif ioclass == 3:        # IOPRIO_CLASS_IDLE takes no level
+        proc.ionice(3)
+    else:
+        proc.ionice(ioclass, value)
+
+
 def _init_db(db_path=DB_PATH):
     """Initializes the process_state_registry table for crash-resilient rollback tracking."""
     try:
@@ -53,7 +82,7 @@ def _db_save(pid: int, data: dict, db_path=DB_PATH):
             data.get("create_time", 0.0),
             data.get("original_nice", 0),
             json.dumps(data.get("original_affinity") or []),
-            str(data.get("original_ionice") or ""),
+            json.dumps(_ionice_to_pair(data.get("original_ionice"))),
             data.get("policy", "DEFAULT"),
             data.get("timestamp", time.time()),
         ))
@@ -104,7 +133,7 @@ def _db_load(db_path=DB_PATH):
                     "create_time": r[2],
                     "original_nice": r[3],
                     "original_affinity": aff,
-                    "original_ionice": r[5],
+                    "original_ionice": _ionice_to_pair(r[5]),
                     "policy": r[6],
                     "timestamp": r[7],
                 }
@@ -200,11 +229,7 @@ def restore_process(pid: int) -> bool:
         # Restore I/O priority
         if data.get("original_ionice") is not None:
             try:
-                io = data["original_ionice"]
-                if hasattr(io, "ioclass") and hasattr(io, "value"):
-                    proc.ionice(io.ioclass, io.value)
-                elif hasattr(proc, "ionice"):
-                    proc.ionice(io)
+                _apply_ionice(proc, data["original_ionice"])
             except Exception:
                 pass
 
@@ -224,6 +249,9 @@ def restore_process(pid: int) -> bool:
 
 def restore_all() -> int:
     """Restores all tracked processes to their original scheduling parameters."""
+    # Pick up entries saved by another process (e.g. the dashboard's
+    # Emergency Stop rolling back what the daemon changed).
+    _db_load()
     restored_count = 0
     pids = list(_registry.keys())
 

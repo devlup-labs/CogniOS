@@ -5,7 +5,6 @@ import sys
 import time
 import json
 import signal
-import sys
 import threading
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -41,11 +40,50 @@ from blackbox.replay import replay
 from focusos.rules.rule_engine import evaluate
 from focusos.state_manager import WorkloadStateManager, WorkloadState
 from focusos.policy import get_policy
-from focusos.optimisation import apply_policy, restore_workload_state
-from focusos.llm_explainer import generate_explanation
+from focusos.optimisation import apply_policy, restore_workload_state, describe_privileges
 from focusos.models.classifier import predict_live_workload
 
 _current_doctor_workload = {"id": 2, "confidence": 0.85}
+
+
+class _Snapshot:
+    """Latest value published by one collector thread and read by others.
+
+    Layer 1 and Layer 2 sampling is expensive (Layer 2 alone spends ~5s
+    polling every process), and collect_layer1_metrics() keeps rate state in
+    module globals, so calling the collectors from a second thread both
+    doubles the overhead and corrupts the rate calculations. Each collector
+    runs in exactly one thread and publishes its result here instead.
+    """
+
+    def __init__(self):
+        self._cond = threading.Condition()
+        self._value = None
+        self._seq = 0
+
+    def publish(self, value):
+        with self._cond:
+            self._value = value
+            self._seq += 1
+            self._cond.notify_all()
+
+    def get(self):
+        with self._cond:
+            return self._value
+
+    def wait_newer(self, seen_seq, timeout):
+        """Block until a value newer than seen_seq is published; returns (seq, value)."""
+        with self._cond:
+            self._cond.wait_for(lambda: self._seq > seen_seq, timeout=timeout)
+            return self._seq, self._value
+
+
+_layer1_snapshot = _Snapshot()
+_layer2_snapshot = _Snapshot()
+
+# FocusOS considers up to this many processes from each of the CPU and RAM
+# rankings; the layer2_proc table still stores only the top 5 of each.
+FOCUSOS_TOP_N = 20
 
 def _get_workload_for_doctor():
     return _current_doctor_workload["id"], _current_doctor_workload["confidence"]
@@ -156,6 +194,7 @@ def run_layer1_loop(stop_event):
                 write_telemetry(bb_conn, metrics)
                 update_heartbeat(bb_conn)
                 update_metrics(metrics)
+                _layer1_snapshot.publish(metrics)
 
                 logger.info(f"Successfully saved metrics for timestamp: {metrics['timestamp']}")
 
@@ -172,27 +211,36 @@ def run_layer1_loop(stop_event):
 
 def run_layer2_loop(stop_event):
     logger = get_layer_logger("layer2")
+    conn = None
     try:
         conn = create_layer2_connection()
         init_layer2_db(conn)
-        baselines = {}
-        logger.info("Starting Layer 2 collection.")
+    except Exception as e:
+        # FocusOS still needs the samples, so keep collecting without the DB.
+        logger.warning(f"Layer 2 DB unavailable, collecting without persisting ({e})")
+        conn = None
 
+    baselines = {}
+    logger.info("Starting Layer 2 collection.")
+    try:
         while not stop_event.is_set():
             try:
-                top_cpu, top_mem, baselines = collect_layer2_metrics(baselines)
-                write_layer2(conn, top_cpu, top_mem)
-                logger.info(
-                    f"Snapshot committed at t={time.time():.0f} | "
-                    f"top_cpu={top_cpu[0]['name']} score={top_cpu[0]['cpu_score']} | "
-                    f"top_ram={top_mem[0]['name']} score={top_mem[0]['ram_score']}"
-                )
+                top_cpu, top_mem, baselines = collect_layer2_metrics(baselines, top_n=FOCUSOS_TOP_N)
+                _layer2_snapshot.publish((top_cpu, top_mem))
+                if conn is not None:
+                    write_layer2(conn, top_cpu, top_mem)
+                if top_cpu and top_mem:
+                    logger.info(
+                        f"Snapshot committed at t={time.time():.0f} | "
+                        f"top_cpu={top_cpu[0]['name']} score={top_cpu[0]['cpu_score']} | "
+                        f"top_ram={top_mem[0]['name']} score={top_mem[0]['ram_score']}"
+                    )
             except Exception as e:
-                logger.warning(f"Layer 2 write skipped (schema mismatch or error): {e}")
+                logger.warning(f"Layer 2 cycle failed: {e}")
                 stop_event.wait(timeout=5)
-    except Exception as e:
-        logger.warning(f"Layer 2 loop disabled — not used by FocusOS ({e})")
     finally:
+        if conn is not None:
+            conn.close()
         logger.info("Layer 2 thread exited.")
 
 
@@ -200,15 +248,17 @@ def run_rule_engine_loop(stop_event):
     logger = get_layer_logger("focusos")
     logger.info("Starting FocusOS Deterministic Rule Engine loop.")
     
+    logger.info(f"FocusOS privileges: {describe_privileges()}")
+
     state_manager = WorkloadStateManager()
     conn = None
+    seen_layer2 = 0
 
     try:
         conn = db.create_connection(DB_PATH)
         db.init_workload_events_table(conn)
         db.init_optimization_events_table(conn)
 
-        baselines = {}
         contention_threshold = getattr(config, "RULE_SYSTEM_CPU_CONTENTION", 35.0)
 
         while not stop_event.is_set():
@@ -224,8 +274,14 @@ def run_rule_engine_loop(stop_event):
                     except Exception:
                         pass
 
-                # Sample active processes via layer 2 collector (broader sample window)
-                top_cpu, top_mem, baselines = collect_layer2_metrics(baselines, top_n=20)
+                # Evaluate once per fresh Layer 2 snapshot (published every ~5s).
+                # Short timeout so a stop request is noticed promptly.
+                seq, layer2 = _layer2_snapshot.wait_newer(seen_layer2, timeout=2)
+                sys_metrics = _layer1_snapshot.get()
+                if seq == seen_layer2 or layer2 is None or sys_metrics is None:
+                    continue
+                seen_layer2 = seq
+                top_cpu, top_mem = layer2
                 # Normalize field names and deduplicate processes appearing in both top_cpu and top_mem
                 seen_pids = set()
                 active_processes = []
@@ -242,8 +298,6 @@ def run_rule_engine_loop(stop_event):
                         "memory_rss_mb": float(p.get("ram_peak") or p.get("memory_rss_mb") or 0.0),
                     })
 
-                # Get latest system metrics snapshot
-                sys_metrics = collect_layer1_metrics()
                 now = time.time()
 
                 # memory_used comes in bytes from layer1 — convert to MB for attribution math
@@ -314,11 +368,16 @@ def run_rule_engine_loop(stop_event):
             except Exception as e:
                 logger.error(f"Error in Rule Engine loop: {e}")
 
-            stop_event.wait(timeout=2)
-
     except Exception as e:
         logger.error(f"Fatal error initializing Rule Engine loop: {e}")
     finally:
+        # Never leave processes re-prioritised after the daemon stops.
+        try:
+            restored = restore_workload_state(conn)
+            if restored:
+                logger.info(f"Restored {restored} processes to original priorities on shutdown.")
+        except Exception as e:
+            logger.error(f"Priority restore on shutdown failed: {e}")
         if conn:
             conn.close()
         logger.info("Stopping FocusOS Rule Engine loop.")

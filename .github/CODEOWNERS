@@ -1,3 +1,4 @@
-# Global owners
-* @cherry-aggarwal @Brijesh-Thakkar @coderTanisha22
+# Code owners are requested for review automatically on every pull request.
+# See MAINTAINERS.md for the review and merge policy.
 
+* @coderTanisha22

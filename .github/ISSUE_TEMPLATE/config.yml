@@ -1,6 +1,10 @@
 blank_issues_enabled: false
 
 contact_links:
+- name: 🔒 Report a security vulnerability
+  about: Please do not open a public issue. Report it privately instead.
+  url: https://github.com/devlup-labs/CogniOS/security/advisories/new
+
 - name: 💬 Questions & Discussions
   about: Ask questions or discuss ideas before creating a new issue.
   url: https://github.com/devlup-labs/CogniOS/discussions

@@ -114,13 +114,39 @@ def detect_crash_via_systemd() -> bool:
 
 # Combined startup check
 
+def _boot_time() -> float:
+    try:
+        import psutil
+        return psutil.boot_time()
+    except Exception:
+        return 0.0
+
+
 def full_crash_check(conn: sqlite3.Connection) -> dict:
     """
     Runs both heartbeat and systemd checks on startup.
     Returns a dict with results from both so the daemon can decide what to do.
+
+    The journal describes how the previous *boot* ended, so it only says
+    something about the daemon if the daemon was still running then: its last
+    heartbeat predates the current boot and it did not shut down cleanly.
+    Otherwise (fresh database, clean stop, or a restart within this boot)
+    journalctl is not consulted, so a messy previous boot does not raise a
+    crash alert on every daemon start.
     """
+    lock = _get_lock(conn)
+    with lock if lock else _noop_ctx():
+        row = conn.execute(
+            "SELECT last_beat, graceful_shutdown FROM blackbox_heartbeat WHERE id = 1"
+        ).fetchone()
+
     hb_crashed, gap = check_crash_on_startup(conn)
-    sys_crashed = detect_crash_via_systemd()
+
+    sys_crashed = False
+    if row is not None:
+        last_beat, graceful = row
+        if not graceful and last_beat < _boot_time():
+            sys_crashed = detect_crash_via_systemd()
 
     return {
         "heartbeat_crash": hb_crashed,

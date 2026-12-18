@@ -2,7 +2,9 @@
 name = "cognios"
 version = "0.1.0"
 description = "CogniOS - Intelligent OS Observability & Adaptive Workload Optimization Platform"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
+license = "MIT"
+readme = "README.md"
 dependencies = [
     "google-genai>=2.16.0",
     "groq>=1.6.0",
@@ -15,11 +17,16 @@ dependencies = [
     "PySide6>=6.7.0",
     "python-dotenv>=1.0.0",
     "requests>=2.31.0",
-    "scikit-learn>=1.4.0",
+    "scikit-learn>=1.9,<1.10",  # must match the version the committed models were saved with
     "seaborn>=0.13.0",
     "sqlalchemy>=2.0.0",
     "streamlit>=1.35.0",
     "streamlit-autorefresh>=1.0.1",
     "umap-learn>=0.5.5",
     "xgboost>=2.0.0",
+    # Security floors for transitive dependencies (Dependabot alerts).
+    "pillow>=13.0.0",
+    "urllib3>=2.8.0",
+    "certifi>=2026.10.18",
+    "pyasn1>=0.6.5",
 ]

@@ -102,6 +102,7 @@ def flag_anomaly(get_workload_id=None):
         return
 
     print(f"[predict] Anomaly detection started. {len(models)} workload model(s) loaded.")
+    warned_missing = set()
 
     try:
         while True:
@@ -120,6 +121,13 @@ def flag_anomaly(get_workload_id=None):
                 if workload_id not in models:
                     # Fallback to an available model (e.g. coding or first loaded)
                     fallback_id = 2 if 2 in models else next(iter(models.keys()))
+                    if workload_id not in warned_missing:
+                        warned_missing.add(workload_id)
+                        missing = WORKLOADS.get(workload_id, {}).get("name", workload_id)
+                        print(f"[predict] No '{missing}' model; using the "
+                              f"'{models[fallback_id]['name']}' baseline instead. Train one with: "
+                              f"python -m os_doctor.collect_training --workload {missing} && "
+                              f"python -m os_doctor.i_forest_train --workload {missing}")
                     workload_id = fallback_id
 
                 assets = models[workload_id]
