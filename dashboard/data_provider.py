@@ -302,7 +302,7 @@ def stop_daemon_process(timeout=15.0):
         os.remove(pid_file)
     except OSError:
         # No pid file (daemon ran under systemd) or already removed.
-        pid_file = None
+        pass
 
     parts = []
     if stopped_unit:
