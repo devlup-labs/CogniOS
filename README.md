@@ -7,8 +7,6 @@
 [![Discord](https://img.shields.io/badge/chat-Discord-5865F2?logo=discord&logoColor=white)](https://discord.gg/Y26FAsynyB)
 [![good first issues](https://img.shields.io/github/issues/devlup-labs/CogniOS/good%20first%20issue?label=good%20first%20issues)](https://github.com/devlup-labs/CogniOS/labels/good%20first%20issue)
 
-> **Disclaimer:** Non-commercial student project by DevlUp Labs, IIT Jodhpur. (see notice at the end).
-
 ### Intelligent OS Observability, Anomaly Diagnosis, Dynamic Workload Prioritization & Crash Forensics Platform
 
 > **CogniOS** is an AI-assisted Linux system observability and adaptive workload optimization platform that operates entirely in user space without kernel patches. It combines 1-second `/proc` + Pressure Stall Information (PSI) telemetry, workload-aware **Isolation Forest** anomaly detection, **XGBoost + Deterministic Rule Engine** process prioritization (`nice` scheduling with automatic state rollback), a 30-minute **BlackBox** flight recorder with Z-score causal chains, and **Groq LLM** natural-language root-cause synthesis.
@@ -346,6 +344,6 @@ This project is released under the [MIT License](LICENSE).
 
 ---
 >
-> CogniOS is a **non-commercial student educational project** developed within [DevlUp Labs](https://github.com/devlup-labs), an open-source society at IIT Jodhpur, India. This repository is kept as a record of academic work.
+> CogniOS is a **non-commercial student educational project** developed within [DevlUp Labs](https://github.com/devlup-labs).
 >
 > This project has **no affiliation with, and is not endorsed by or connected to, [cognios.ai](https://cognios.ai) or its owner**. The name is used here solely to identify this student project and not for any commercial product or service.
