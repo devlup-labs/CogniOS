@@ -328,6 +328,16 @@ The tests need only the core packages (`psutil numpy pandas scikit-learn joblib 
 
 Contributions are welcome, including during Social Winter of Code.
 
+**Steps to contribute:**
+
+1. **Star ⭐ and fork this repository** (required before you contribute or open a pull request).
+2. Find an issue, or open your own.
+3. Comment with a short plan and wait to be assigned.
+4. Create a branch in your fork, make your changes and run the tests.
+5. Open a pull request from your fork.
+
+**Want more points?** Propose your own feature or report a problem you found. If it's a good, substantial issue, it gets labelled `level: hard`, which gives the most points. See [how it works](CONTRIBUTING.md#earn-more-points-with-your-own-ideas).
+
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) for setup, how to get an issue assigned, and the PR process.
 - Look for [`good first issue`](https://github.com/devlup-labs/CogniOS/labels/good%20first%20issue) and [`help wanted`](https://github.com/devlup-labs/CogniOS/labels/help%20wanted).
 - Larger project ideas are in [docs/ROADMAP.md](docs/ROADMAP.md).
