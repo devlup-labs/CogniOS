@@ -344,6 +344,4 @@ This project is released under the [MIT License](LICENSE).
 
 ---
 >
-> CogniOS is a **non-commercial student educational project** developed within [DevlUp Labs](https://github.com/devlup-labs).
->
 > This project has **no affiliation with, and is not endorsed by or connected to, [cognios.ai](https://cognios.ai) or its owner**. The name is used here solely to identify this student project and not for any commercial product or service.
