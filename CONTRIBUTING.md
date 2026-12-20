@@ -134,9 +134,9 @@ Contributors cannot assign themselves on GitHub, so assignment works through com
 4. **Wait for the assignment before opening a PR.** Pull requests for issues
    assigned to someone else, or with no issue at all, may be closed. Typos and
    one-line doc fixes are the exception.
-5. **One issue at a time.** You may hold at most **2 open assigned issues**
-   (only one of them `level: hard`). Finish or release one before asking for
-   another.
+5. **Up to 3 issues at a time.** You may hold at most **3 open assigned issues**
+   (only one of them `level: hard`). Once the PR for one of them is merged, or you
+   release it, you can ask for another.
 6. **Keep it moving.** If there is no PR or update within **7 days** of
    assignment, the maintainer may unassign the issue and give it to someone else.
    Busy? Just comment and say so; that's fine.
