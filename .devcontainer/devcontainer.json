@@ -1,0 +1,13 @@
+{
+  "name": "CogniOS",
+  "image": "mcr.microsoft.com/devcontainers/python:3.13",
+  "postCreateCommand": "pip install -r requirements.txt",
+  "containerEnv": { "PYTHONPATH": "." },
+  "forwardPorts": [8501],
+  "portsAttributes": {
+    "8501": { "label": "CogniOS dashboard", "onAutoForward": "openPreview" }
+  },
+  "customizations": {
+    "vscode": { "extensions": ["ms-python.python", "charliermarsh.ruff"] }
+  }
+}
