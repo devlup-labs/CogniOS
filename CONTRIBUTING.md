@@ -15,8 +15,11 @@ daemon needs **Linux**. A full desktop is not required to contribute.
 
 ## Minimal setup (enough for most issues)
 
+**Star and fork the repository on GitHub first** (both are required, see
+[Before You Start](#before-you-start-claiming-an-issue)), then clone **your fork**:
+
 ```bash
-git clone https://github.com/devlup-labs/CogniOS.git
+git clone https://github.com/<you>/CogniOS.git
 cd CogniOS
 python3 -m venv .venv && source .venv/bin/activate   # Python 3.11+ required
 
@@ -76,11 +79,13 @@ Set `"active": false` or delete the file to return to live data.
 All development follows the GitHub Issue → Branch → Pull Request workflow.
 
 ```
-Issue
+Star ⭐ & Fork the Repo
+   ↓
+Find or Open an Issue
    ↓
 Comment & Get Assigned by the Maintainer
    ↓
-Fork the Repo & Create a Branch
+Create a Branch in Your Fork
    ↓
 Implement Changes
    ↓
@@ -101,24 +106,47 @@ Direct pushes to the `main` branch are **not allowed**.
 
 Contributors cannot assign themselves on GitHub, so assignment works through comments:
 
-1. **Find an issue.** New here? Start with
+1. **Star ⭐ and fork the repository.** Both are required before you contribute
+   or open a pull request. Use the **Star** and **Fork** buttons at the top of the
+   [repository page](https://github.com/devlup-labs/CogniOS), and do all your work in your fork.
+2. **Find an issue.** New here? Start with
    [`good first issue`](https://github.com/devlup-labs/CogniOS/labels/good%20first%20issue).
    Anything labelled `help wanted` is open for anyone.
-2. **Ask to be assigned.** Comment on the issue with a short plan (2–3 lines on
+3. **Ask to be assigned.** Comment on the issue with a short plan (2–3 lines on
    how you would fix it). The maintainer assigns it, usually first come, first served,
    but a clear plan wins over "can I work on this?".
-3. **Wait for the assignment before opening a PR.** Pull requests for issues
+4. **Wait for the assignment before opening a PR.** Pull requests for issues
    assigned to someone else, or with no issue at all, may be closed. Typos and
    one-line doc fixes are the exception.
-4. **One issue at a time.** You may hold at most **2 open assigned issues**
+5. **One issue at a time.** You may hold at most **2 open assigned issues**
    (only one of them `level: hard`). Finish or release one before asking for
    another.
-5. **Keep it moving.** If there is no PR or update within **7 days** of
+6. **Keep it moving.** If there is no PR or update within **7 days** of
    assignment, the maintainer may unassign the issue and give it to someone else.
    Busy? Just comment and say so; that's fine.
-6. **Something missing?** Open an issue using a template (bug, feature, docs)
+7. **Something missing?** Open an issue using a template (bug, feature, docs)
    and wait for a maintainer to label it `status: approved` before starting
-   work on new features.
+   work on new features. Good ideas can earn more points, see below.
+
+## Earn more points with your own ideas
+
+You don't have to pick from the existing issues. **Proposing your own feature or
+reporting a problem you found can earn you more points:** if it is a good,
+substantial issue, the maintainer labels it `level: hard`, the level that gives
+the most points.
+
+- **What counts:** a useful new feature, a serious bug with steps to reproduce,
+  or a real performance or security improvement.
+- **What doesn't:** typos, formatting, renames, duplicates, or one task split
+  into several small issues. These get a lower level or are closed.
+- **How:** open an issue with a template, explain the problem and your proposed
+  solution, and say that you want to work on it. Wait for `status: approved` and
+  the assignment before you start.
+- **Security holes:** never in a public issue; report them as described in
+  [SECURITY.md](SECURITY.md).
+
+`level: hard` is only for work that really needs design, research or deep system
+knowledge. The maintainer makes the final decision on the level.
 
 ## Labels
 
@@ -139,7 +167,7 @@ labels, so please don't ask for label changes on your own PR.
 
 # Branch Naming Convention
 
-Fork the repository, then create a new branch in your fork from the latest `main`:
+Star and fork the repository (if you haven't already), then create a new branch in your fork from the latest `main`:
 
 ```bash
 git clone https://github.com/<you>/CogniOS.git && cd CogniOS
@@ -231,6 +259,7 @@ temp
 
 Before opening a Pull Request:
 
+* You have **starred and forked** the repository, and the PR comes from your fork.
 * The issue is **assigned to you**, and the PR description says `Closes #<issue>`.
 * Your branch is up to date with `main` and has no merge conflicts.
 * `PYTHONPATH=. python -m unittest discover tests` passes, and new behaviour has a test.
@@ -308,6 +337,9 @@ When reporting a bug, include:
 ---
 
 # Feature Requests
+
+Good feature ideas can be labelled `level: hard` and earn more points; see
+[Earn more points with your own ideas](#earn-more-points-with-your-own-ideas).
 
 When proposing a new feature, include:
 

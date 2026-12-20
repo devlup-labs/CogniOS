@@ -83,6 +83,7 @@ Before requesting a review, confirm the following:
 * [ ] My changes do not introduce unnecessary files or dependencies.
 * [ ] The project builds successfully.
 * [ ] This Pull Request addresses a single feature or bug.
+* [ ] I have starred ⭐ and forked the repository, and this PR comes from my fork.
 * [ ] The linked issue is assigned to me.
 * [ ] No secrets, API keys, databases (`*.db`) or logs are included.
 * [ ] If this touches process priorities, `install.sh`/`uninstall.sh`, the systemd unit or anything run with `sudo`, I described the impact on users' systems below.
