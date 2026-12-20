@@ -37,6 +37,22 @@ python cognios_as_daemon.py                         # terminal 1
 python main.py --ui browser                         # terminal 2 (no Qt needed)
 ```
 
+## No Linux? Use GitHub Codespaces
+
+On **your fork**, click **Code → Codespaces → Create codespace**. It opens an editor
+in your browser and installs the packages for you. Then:
+
+```bash
+python -m unittest discover tests                   # run the tests
+python cognios_as_daemon.py                         # terminal 1
+python -m streamlit run dashboard/app.py --server.headless true \
+  --server.enableCORS false --server.enableXsrfProtection false   # terminal 2
+```
+
+Good for docs, tests, the dashboard and detection logic. A codespace is a container,
+so issues about process priorities, PSI, sensors or `install.sh` still need a real
+Linux machine. Codespaces has a monthly free limit, so stop yours when you finish.
+
 ## Things that are optional
 
 | Missing | What happens |

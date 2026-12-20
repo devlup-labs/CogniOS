@@ -7,6 +7,18 @@
 [![Discord](https://img.shields.io/badge/chat-Discord-5865F2?logo=discord&logoColor=white)](https://discord.gg/Y26FAsynyB)
 [![good first issues](https://img.shields.io/github/issues/devlup-labs/CogniOS/good%20first%20issue?label=good%20first%20issues)](https://github.com/devlup-labs/CogniOS/labels/good%20first%20issue)
 
+**Your laptop is slow. CogniOS tells you why, and fixes what it can.**
+
+It watches your Linux machine every second, works out what you are doing, spots what is going wrong, and keeps a 30-minute recording so you can look back after a crash.
+
+![CogniOS dashboard showing live CPU, memory, disk and network use during a C build](docs/images/overview.png)
+
+| OS Doctor: what is wrong? | FocusOS: what are you working on? | BlackBox: what just happened? |
+| :---: | :---: | :---: |
+| [![OS Doctor view with the anomaly index and top resource users](docs/images/os-doctor.png)](docs/images/os-doctor.png) | [![FocusOS view detecting a compilation workload](docs/images/focusos.png)](docs/images/focusos.png) | [![BlackBox view with the 30-minute recording timeline](docs/images/blackbox.png)](docs/images/blackbox.png) |
+
+**[Install it](#getting-started)** · **[Contribute](#contributing)** · **[Easy first issues](https://github.com/devlup-labs/CogniOS/labels/good%20first%20issue)** · **[Chat on Discord](https://discord.gg/Y26FAsynyB)**
+
 ### Intelligent OS Observability, Anomaly Diagnosis, Dynamic Workload Prioritization & Crash Forensics Platform
 
 > **CogniOS** is an AI-assisted Linux system observability and adaptive workload optimization platform that operates entirely in user space without kernel patches. It combines 1-second `/proc` + Pressure Stall Information (PSI) telemetry, workload-aware **Isolation Forest** anomaly detection, **XGBoost + Deterministic Rule Engine** process prioritization (`nice` scheduling with automatic state rollback), a 30-minute **BlackBox** flight recorder with Z-score causal chains, and **Groq LLM** natural-language root-cause synthesis.
@@ -345,6 +357,13 @@ Contributions are welcome, including during Social Winter of Code.
 - Questions go to [Discussions](https://github.com/devlup-labs/CogniOS/discussions); see [SUPPORT.md](SUPPORT.md).
 - Please follow our [Code of Conduct](CODE_OF_CONDUCT.md). Report security issues privately as described in [SECURITY.md](SECURITY.md).
 - The maintainer and the review policy are listed in [MAINTAINERS.md](MAINTAINERS.md).
+- No Linux machine? Start in your browser with [GitHub Codespaces](CONTRIBUTING.md#no-linux-use-github-codespaces).
+
+### Contributors
+
+Thank you to everyone who has contributed to CogniOS. Your photo appears here after your first merged pull request.
+
+[![CogniOS contributors](https://contrib.rocks/image?repo=devlup-labs/CogniOS)](https://github.com/devlup-labs/CogniOS/graphs/contributors)
 
 ---
 
