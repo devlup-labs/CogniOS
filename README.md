@@ -342,7 +342,7 @@ Contributions are welcome, including during Social Winter of Code.
 
 **Steps to contribute:**
 
-1. **Star ⭐ and fork this repository** (required before you contribute or open a pull request).
+1. Star ⭐ and fork this repository.
 2. Find an issue, or open your own.
 3. Comment with a short plan and wait to be assigned.
 4. Create a branch in your fork, make your changes and run the tests.
