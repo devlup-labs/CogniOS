@@ -170,18 +170,32 @@ def build_llm_context(conn, crash_time=None, heartbeat_gap=None, systemd_crash=N
 Wraps `replay()`'s output plus crash-signal info into a formatted context
 block for the LLM prompt.
 
-**Detection logic** (baseline = mean/σ of the first 20% of window rows,
-minimum 10 rows):
+**Detection logic.** Each incident covers a whole period, with a start, end,
+duration and peak. Samples above the limit that are at most 15 seconds apart
+belong to the same incident.
+
+*Normal* is estimated from the quietest quarter of the window (its 5th and 25th
+percentiles), so a calm or busy start does not distort it. Load that fills more
+than about three quarters of the window is treated as normal.
+
+A sample is above the limit when its Z-score is over `BLACKBOX_Z_THRESHOLD`
+(2.8) **and** it is at least the minimum rise above normal. The incident is then
+reported if it lasts `BLACKBOX_SUSTAINED_SEC` (30s) with at least
+`BLACKBOX_SUSTAINED_RATIO` (60%) of its samples above the limit, or if its peak
+reaches the larger rise that counts even when brief.
+
+| Event | Minimum rise | Counts even when brief |
+|---|---|---|
+| CPU spike | 15 points | 40 points |
+| Memory spike | 5 points | 10 points |
+| Swap spike | 5 points | 10 points |
+| Disk I/O storm | 10 MB/s | 50 MB/s |
 
 | Event | Condition |
 |---|---|
-| CPU spike | Z-score > 2.0 |
-| Memory spike | Z-score > 2.0 |
 | Memory leak | Linear-fit slope > 0.01%/s over the full window |
 | Process explosion | `Δ total_processes > 30` between consecutive rows |
 | Zombie buildup | `zombie_processes > 5` |
-| Disk I/O storm | Z-score > 2.5 |
-| Swap spike | Z-score > 2.0 |
 
 **Dedup & formatting:**
 - `_build_chain()` — same event `type` can't repeat within `min_gap_sec`

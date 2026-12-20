@@ -1268,7 +1268,7 @@ def get_blackbox_incident_status(scrub_minutes=0):
         rep = replay(conn, crash_time=end_time, window_minutes=30)
         conn.close()
         
-        events = rep.get('events', [])
+        events = rep.get('chain', [])
         rows_count = rep.get('total_rows', 0)
         trend_summary = rep.get('trend_summary', 'N/A')
         has_incidents = len(events) > 0
@@ -1278,7 +1278,7 @@ def get_blackbox_incident_status(scrub_minutes=0):
             "incident_count": len(events),
             "trend_summary": trend_summary,
             "total_rows": rows_count,
-            "status_label": f"{len(events)} INCIDENTS DETECTED" if has_incidents else "ALL BASELINES NOMINAL",
+            "status_label": f"{len(events)} INCIDENT{'' if len(events) == 1 else 'S'} DETECTED" if has_incidents else "ALL BASELINES NOMINAL",
             "status_color": "#ef4444" if has_incidents else "#00f5c4"
         }
     except Exception:
@@ -1517,7 +1517,7 @@ def get_ai_post_mortem(user_query=None, scrub_minutes=0):
 
         # Deterministic local report from replay engine
         trend_str = rep.get('trend_summary', 'N/A')
-        event_count = len(rep.get('events', []))
+        event_count = len(rep.get('chain', []))
         
         trend_clean = re.sub(r'(\d+\.\d{2})\d+', r'\1', str(trend_str))
         trend_parts = [p.strip() for p in trend_clean.split('|') if p.strip()]
@@ -1527,12 +1527,12 @@ def get_ai_post_mortem(user_query=None, scrub_minutes=0):
         )
         
         summary = (
-            f"Incident scan detected {event_count} significant event(s) in the 30-minute window."
+            f"Incident scan detected {event_count} incident(s) in the 30-minute window."
             if event_count > 0
             else "System parameters remained within steady-state dynamic baselines during this window."
         )
         
-        obs_block = f"{trend_bullets}\n- **Telemetry Window**: {rep.get('total_rows', 0)} data samples evaluated\n- **Anomaly Threshold**: Dynamic Z-score active (σ > 2.0)"
+        obs_block = f"{trend_bullets}\n- **Telemetry Window**: {rep.get('total_rows', 0)} data samples evaluated\n- **Anomaly Threshold**: Dynamic Z-score active (σ > {config.BLACKBOX_Z_THRESHOLD})"
         
         return f"""### Executive Summary
 {summary}
