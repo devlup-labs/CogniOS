@@ -9,6 +9,7 @@ import sys
 import os
 import subprocess
 import importlib.util
+import argparse
 
 # Map PyPI package names to their Python import module names
 PACKAGE_TO_MODULE_MAP = {
@@ -39,17 +40,24 @@ def get_venv_python() -> str | None:
     return venv_py if os.path.isfile(venv_py) else None
 
 
+def is_project_venv() -> bool:
+    """Check whether the current python interpreter is running inside the *project* .venv."""
+    project_venv = os.path.join(get_base_dir(), ".venv")
+
+    return (sys.prefix != sys.base_prefix and os.path.normcase(os.path.realpath(sys.prefix)) == os.path.normcase(os.path.realpath(project_venv)))
+
+
 def get_module_name(package_name: str) -> str:
     """Normalize package name to importable Python module name."""
     clean_name = package_name.strip().split(";")[0].split("#")[0].strip()
     for op in [">=", "<=", "==", "~=", "!=", ">", "<"]:
         if op in clean_name:
             clean_name = clean_name.split(op)[0].strip()
-    
+
     clean_lower = clean_name.lower()
     if clean_lower in PACKAGE_TO_MODULE_MAP:
         return PACKAGE_TO_MODULE_MAP[clean_lower]
-    
+
     return clean_name.replace("-", "_")
 
 
@@ -126,12 +134,17 @@ def check_missing_packages(req_file: str = None) -> list[tuple[str, str]]:
 
 
 def install_packages(packages: list[str]) -> bool:
-    """Gracefully install missing packages using pip with venv/system fallback."""
+    """Install missing packages using the project virtual environment only."""
     if not packages:
         return True
 
-    venv_py = get_venv_python()
-    python_bin = venv_py if venv_py else sys.executable
+    if not is_project_venv():
+        print("[!] Refusing to install dependencies outside the project virtual environment")
+        return False
+
+    # use the interpreter currently running CogniOS
+    # Since we verified that it is the project .venv, pip will install there.
+    python_bin = sys.executable
 
     print(f"\n[CogniOS Dependency Manager] Installing missing package(s): {', '.join(packages)}...")
     print(f"[i] Using Python executable: {python_bin}")
@@ -144,18 +157,6 @@ def install_packages(packages: list[str]) -> bool:
             print(f"[✔] Successfully installed: {', '.join(packages)}")
             return True
 
-        # If system python fails due to externally-managed-environment (PEP 668), try with --break-system-packages or user flag
-        if "externally-managed-environment" in process.stderr:
-            print("[i] Retrying installation with --break-system-packages for system Python...")
-            cmd_fallback = [python_bin, "-m", "pip", "install", "--break-system-packages"] + packages
-            process_fb = subprocess.run(cmd_fallback, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-            if process_fb.returncode == 0:
-                print(f"[✔] Successfully installed: {', '.join(packages)}")
-                return True
-            else:
-                print(f"[!] Fallback pip install error:\n{process_fb.stderr}")
-                return False
-
         print(f"[!] Warning: pip installation failed:\n{process.stderr}")
         return False
     except Exception as e:
@@ -163,7 +164,7 @@ def install_packages(packages: list[str]) -> bool:
         return False
 
 
-def ensure_requirements(auto_install: bool = True, quiet: bool = False) -> bool:
+def ensure_requirements(auto_install: bool = False, quiet: bool = False) -> bool:
     """
     Main entry point: Checks dependencies and gracefully installs missing packages.
     """
@@ -184,6 +185,22 @@ def ensure_requirements(auto_install: bool = True, quiet: bool = False) -> bool:
         print("=" * 60)
         print(f"Missing modules detected ({len(missing_pkgs)}): {', '.join(missing_pkgs)}")
 
+    if not is_project_venv():
+        if not quiet:
+            print("\n[!] CogniOS is not running inside its project virtual environment.")
+            print("Create and active the virtual environment first")
+
+            if sys.platform == "win32":
+                print("  python -m venv .venv")
+                print(r"  .venv\Scripts\Activate.ps1")
+            else:
+                print("  python -m venv .venv")
+                print("  source .venv/bin/activate")
+
+            print("\nThen install the dependencies:")
+            print("  python -m pip install -r requirements.txt")
+        return False
+
     if auto_install:
         if not quiet:
             print("📦 Attempting graceful auto-installation...")
@@ -191,14 +208,19 @@ def ensure_requirements(auto_install: bool = True, quiet: bool = False) -> bool:
         return success
     else:
         if not quiet:
-            print("\nAuto-install disabled. Run manually:")
-            print(f"  pip install {' '.join(missing_pkgs)}")
+            print("\nMissing dependencies detected.")
+            print("Run the application again with --install-deps to install them")
         return False
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--install-deps", action="store_true")
+    args = parser.parse_args()
+
     print("Executing CogniOS Requirements Checker & Auto-Installer...")
-    success = ensure_requirements(auto_install=True, quiet=False)
+    success = ensure_requirements(auto_install=args.install_deps, quiet=False)
+
     if success:
         print("\n🎉 All requirements verified!")
     else:

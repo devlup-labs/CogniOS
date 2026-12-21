@@ -1,3 +1,4 @@
+from check_requirements import ensure_requirements
 import argparse
 import os
 import sys
@@ -10,7 +11,6 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
-from check_requirements import ensure_requirements
 
 def _get_venv_python():
     """Returns the path to the virtual environment python executable if it exists."""
@@ -24,7 +24,7 @@ def _get_venv_python():
     return None
 
 
-def _ensure_environment():
+def _ensure_environment(install_deps=False):
     """
     Ensures CogniOS runs in the dedicated virtual environment (.venv)
     with all required dependencies installed.
@@ -46,7 +46,7 @@ def _ensure_environment():
                 print(f"[!] Failed to auto-switch to .venv python: {e}")
 
     # 2. Check & auto-install missing requirements gracefully
-    ensure_requirements(auto_install=True, quiet=False)
+    return ensure_requirements(auto_install=install_deps, quiet=False)
 
 
 def _daemon_running():
@@ -88,8 +88,10 @@ def _daemon_running():
     return False
 
 
-def main(ui_mode="desktop"):
-    _ensure_environment()
+def main(ui_mode="desktop", install_deps=False):
+    if not _ensure_environment(install_deps):
+        # SystemExit instead of return false to ensure proper exit code for CI/CD pipelines and scripts.
+        raise SystemExit(1)
 
     print("\n=======================================================")
     print(" Starting CogniOS System...")
@@ -146,5 +148,6 @@ def main(ui_mode="desktop"):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--ui", choices=("browser", "desktop"), default="desktop")
+    parser.add_argument("--install-deps", action="store_true")
     args = parser.parse_args()
-    main(args.ui)
+    main(args.ui, args.install_deps)
