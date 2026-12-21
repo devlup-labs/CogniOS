@@ -76,6 +76,9 @@ RULE_SCORE_WEIGHT_PERSISTENCE = 0.10  # weight for temporal persistence
 
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
 GROQ_MODEL = os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b")
+BLACKBOX_CHAT_HISTORY_MAX_EXCHANGES = int(
+    os.getenv("BLACKBOX_CHAT_HISTORY_MAX_EXCHANGES", "10")
+)
 BLACKBOX_DB_PATH = os.path.join(BASE_DIR, "blackbox", "blackbox.db")
 BLACKBOX_WINDOW_SEC = 1800  # 30 minutes
 BLACKBOX_PRUNE_INTERVAL_SEC = 60 # Run database cleanup once every 60 seconds

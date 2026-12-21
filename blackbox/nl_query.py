@@ -12,7 +12,11 @@ load_dotenv(dotenv_path=Path(__file__).resolve().parent.parent / ".env")
 from groq import Groq
 from blackbox.recorder import get_blackbox_conn
 from blackbox.replay import build_llm_context
-from config import GROQ_API_KEY, GROQ_MODEL
+from config import (
+    GROQ_API_KEY,
+    GROQ_MODEL,
+    BLACKBOX_CHAT_HISTORY_MAX_EXCHANGES,
+)
 
 load_dotenv()
 
@@ -186,6 +190,14 @@ def _validate_response_on_topic(response: str) -> tuple[bool, str]:
     
     return True, ""
 
+def _trim_chat_history(history: list, max_exchanges: int) -> list:
+    """Keep only the most recent complete user-assistant exchanges."""
+    if max_exchanges <= 0:
+        return []
+
+    max_messages = max_exchanges * 2
+    return history[-max_messages:]
+
 
 def query_telemetry(
     user_query: str,
@@ -194,54 +206,86 @@ def query_telemetry(
     model: str = GROQ_MODEL,
     api_key: str | None = None,
     crash_time: float | None = None,
-    crash_info: dict | None = None
+    crash_info: dict | None = None,
+    history: list | None = None
 ) -> str:
     """
-    Query the telemetry data with guardrails for off-topic questions.
+    Query telemetry using session-specific conversation history.
+    Telemetry context is sent separately and is not stored in history.
     """
-    # Input validation - check if query is off-topic
     is_off_topic, reason = _is_off_topic(user_query)
     if is_off_topic:
-        refusal_msg = (
+        return (
             "I'm CogniOS AI, specialized exclusively in Linux system observability and CogniOS telemetry analysis. "
             "I cannot answer questions outside this domain. Please ask about system performance, crashes, "
             "processes, BlackBox forensics, OS Doctor anomalies, or FocusOS optimizations."
         )
-        return refusal_msg
-    
+
     close_conn = False
     if conn is None:
         conn = get_blackbox_conn()
         close_conn = True
+
     try:
         context_str = build_llm_context(
             conn,
             crash_time=crash_time,
-            heartbeat_gap=crash_info.get('heartbeat_gap') if crash_info else None,
-            systemd_crash=crash_info.get('systemd_crash') if crash_info else None
+            heartbeat_gap=crash_info.get("heartbeat_gap") if crash_info else None,
+            systemd_crash=crash_info.get("systemd_crash") if crash_info else None
         )
-        full_user_content = (
-            f"Here is the telemetry context from CogniOS BlackBox:\n\n"
-            f"{context_str}\n\n"
-            f"User Question: {user_query}"
+
+        # Use supplied session history or preserve CLI history.
+        active_history = history if history is not None else _chat_history
+
+        context_message = {
+            "role": "system",
+            "content": (
+                "Here is the latest telemetry context from CogniOS BlackBox:\n\n"
+                f"{context_str}"
+            )
+        }
+
+        messages = _trim_chat_history(
+            active_history,
+            BLACKBOX_CHAT_HISTORY_MAX_EXCHANGES
         )
-        _chat_history.append({"role": "user", "content": full_user_content})
+
+        request_history = [
+            context_message,
+            *messages,
+            {"role": "user", "content": user_query}
+        ]
+
         response = ask_groq(
-            user_content='',
+            user_content="",
             system_prompt=SYSTEM_PROMPT,
             model=model,
             stream=stream,
             api_key=api_key,
-            history=_chat_history
+            history=request_history
         )
-        _chat_history.append({"role": "assistant", "content": response})
-        
-        # Output validation - check if response stayed on topic
+
+        # Validate the response before saving the exchange.
         is_valid, validation_reason = _validate_response_on_topic(response)
         if not is_valid:
-            # Log the issue but don't block - the guardrail prompt should handle most cases
-            print(f"[Guardrail Warning] Response validation: {validation_reason}", file=sys.stderr)
-        
+            print(
+                f"[Guardrail Warning] Response validation: {validation_reason}",
+                file=sys.stderr
+            )
+
+        # Commit the exchange only after a successful response.
+        updated_history = [
+            *messages,
+            {"role": "user", "content": user_query},
+            {"role": "assistant", "content": response}
+        ]
+
+        trimmed_history = _trim_chat_history(
+            updated_history,
+            BLACKBOX_CHAT_HISTORY_MAX_EXCHANGES
+        )
+
+        active_history[:] = trimmed_history
         return response
     finally:
         if close_conn:

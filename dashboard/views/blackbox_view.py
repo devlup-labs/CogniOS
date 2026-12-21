@@ -520,6 +520,8 @@ def render():
             # Initialize AI postmortem on first load only
             if "ai_postmortem" not in st.session_state:
                 st.session_state["ai_postmortem"] = ""
+                if "bb_chat_history" not in st.session_state:
+                    st.session_state["bb_chat_history"] = []
 
             if not st.session_state["ai_postmortem"]:
                 with st.spinner("Analyzing telemetry..."):
@@ -536,7 +538,19 @@ def render():
             # Helper to run a query and update session state
             def _run_ai_query(query_text):
                 with st.spinner("Querying AI..."):
-                    st.session_state["ai_postmortem"] = dp.get_ai_post_mortem(query_text, scrub_minutes=scrub_val)
+                    try:
+                        response = dp.get_ai_post_mortem(
+                            query_text,
+                            scrub_minutes=scrub_val,
+                            history=st.session_state["bb_chat_history"]
+                        )
+                        st.session_state["ai_postmortem"] = response
+                    except Exception as exc:
+                        st.error(f"AI query failed: {exc}")
+                        if st.button("Clear Conversation", key="bb_clear_chat"):
+                            st.session_state["bb_chat_history"] = []
+                            st.session_state["ai_postmortem"] = ""
+                            st.rerun(scope="fragment")
 
             # Query input with synthesize button
             with st.form("bb_ai_query_form", border=False):
