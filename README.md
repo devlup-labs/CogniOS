@@ -308,6 +308,11 @@ python cognios_as_daemon.py
 python main.py --ui desktop
 # Or open in your default web browser:
 python main.py --ui browser
+
+# If dependencies are missing later, explicitly install them:
+python main.py --install-deps
+# Or launch in browser mode while installing missing dependencies:
+python main.py --ui browser --install-deps
 ```
 
 > **Tip:** You can also start and stop `cognios_as_daemon.py` directly from the **DAEMON RUNNING / SYSTEM IDLE** toggle button at the bottom of the dashboard sidebar, or immediately halt all background workers and roll back process priorities using the **Emergency Stop** button.

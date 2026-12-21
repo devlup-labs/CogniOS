@@ -4,19 +4,11 @@ import os
 import sys
 import signal
 import subprocess
-import psutil
 
 # Ensure workspace root is in sys.path to import check_requirements
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
-
-# Auto-check & gracefully install missing requirements before importing dependent packages
-try:
-    from check_requirements import ensure_requirements
-    ensure_requirements(auto_install=True, quiet=True)
-except Exception:
-    pass
 
 import streamlit as st
 
@@ -27,6 +19,40 @@ st.set_page_config(
     initial_sidebar_state="expanded"
 )
 
+# validate dependencies without installing anything
+from check_requirements import ensure_requirements
+
+if not st.session_state.get("_cognios_dependencies_verified", False):
+    if ensure_requirements(auto_install=False, quiet=True):
+        st.session_state["_cognios_dependencies_verified"] = True
+
+if not st.session_state.get("_cognios_dependencies_verified", False):
+    st.error("CogniOS cannot start because required dependencies are missing.")
+    st.warning(
+        "The dashboard does not install dependencies automatically. "
+        "Stop this Streamlit process and launch CogniOS through main.py"
+    )
+
+    if sys.platform == "win32":
+        st.code(
+            "python -m venv .venv\n"
+            r".venv\Scripts\Activate.ps1" + "\n"
+            "python main.py --install-deps",
+            language="powershell"
+        )
+    else:
+        st.code(
+            "python -m venv .venv\n"
+            "source .venv/bin/activate\n"
+            "python main.py --install-deps",
+            language="bash"
+        )
+
+    st.stop()
+
+
+import psutil
+
 try:
     from streamlit_autorefresh import st_autorefresh
     HAS_AUTOREFRESH = True
@@ -34,8 +60,7 @@ except ImportError:
     HAS_AUTOREFRESH = False
     def st_autorefresh(*args, **kwargs):
         pass
-if BASE_DIR not in sys.path:
-    sys.path.insert(0, BASE_DIR)
+
 
 import time
 import dashboard.data_provider as dp
