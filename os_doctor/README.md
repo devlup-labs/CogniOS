@@ -98,6 +98,74 @@ machine-specific, so retraining on your own hardware also gives better results.
 Training warns if fewer than 256 rows were collected, or if a feature never
 changed (the model cannot detect anomalies in a constant feature).
 
+## 6. Accuracy Benchmark with Controlled Faults
+
+`os_doctor/benchmark.py` measures how many injected problems OS Doctor catches
+and how often it raises false alarms. Run it on Linux from the repository root:
+
+```bash
+python -m os_doctor.benchmark
+```
+
+The command creates isolated Layer 1 and Layer 2 collectors that write to
+temporary SQLite databases in a temporary directory. It scores the same
+24-feature vector with the saved scaler and Isolation Forest for the selected
+workload baseline (`coding` by default; override with `--workload`). It never
+writes to `cognios_telemetry.db` or `os_doctor/alerts.db`, and it does not
+change process priorities or call an LLM. The temporary directory is deleted at
+exit, including on Ctrl+C.
+
+What it does:
+
+1. Warms up the pipeline (about 2 minutes, because the feature extractor needs
+   120 Layer 1 rows and 24 Layer 2 rows), then waits through a normal baseline
+   period.
+2. Injects one fault at a time:
+   - `cpu`: one busy-spin worker per CPU core (limit with `--cpu-workers`).
+   - `memory`: a child process grows memory at `--memory-rate-mb-s` up to the
+     effective cap.
+   - `disk_io`: a child process writes and `fsync`s a temporary file inside the
+     benchmark temp directory.
+   - `processes`: spawns short-lived `python -c pass` child processes.
+3. Waits through a grace period and a normal period after each fault, so late
+alerts still count as detections and quiet periods can count false alarms.
+4. Writes `benchmark_report.json` and `benchmark_report.md` to `--output-dir`
+   (default `benchmark_results/`).
+
+Safety limits:
+
+- Memory cap: `--max-memory-mb` (default 256 MB), clamped at run time to 25% of
+  currently available RAM. The fault stops if available system memory drops
+  below 128 MB.
+- Disk cap: `--max-disk-mb` (default 128 MB), clamped to the smaller of 10% of
+  free space or free space minus 64 MB. The fault file is created, capped and
+  removed inside the temporary directory only.
+- Time cap: `--max-total-seconds` (default 900 s), plus per-fault duration
+  (`--fault-duration`, default 15 s). If the time cap is reached before the next
+  run, the report is written with the completed runs and `stopped_early: true`.
+- Child workers are killed as a process group in a `finally` block and on
+  SIGINT/SIGTERM.
+
+Useful options: `--faults cpu,memory,disk_io,processes` (or `all`), `--runs 2`,
+`--fault-duration 15`, `--clean-duration 20`, `--baseline-clean 20`,
+`--grace-seconds 10`, `--output-dir benchmark_results`. Run
+`python -m os_doctor.benchmark --help` for the full list.
+
+Report fields:
+
+- Overall and per-fault detection rate: detected fault runs divided by total
+  fault runs. A fault is detected when the first alert lands between its start
+  and the end of its grace period.
+- Time to detect: alert timestamp minus fault start, reported as mean, median
+  and per-run values for each fault.
+- False alarms per hour: alerts inside normal periods divided by total clean
+  observation hours (excluding warm-up, fault windows and grace periods).
+- Safety limits, baseline model, machine details, clean intervals, all alert
+  timestamps and per-run details.
+
+The scoring logic lives in `os_doctor/benchmark_scoring.py` and is unit-tested
+in `tests/test_benchmark.py` with synthetic timelines.
+
 # `featuring.py`
 
 This module bridges transactional database storage and in-memory multi-dimensional feature calculations. It queries the running SQLite telemetry database in WAL mode, extracts historical sliding windows, standardizes missing rows, and computes derived statistical features for anomaly detection.

@@ -55,13 +55,17 @@ def init_alerts_db(conn=None):
     ''')
     conn.commit()
 
-def write_to_alerts_table(data, metadata):
+def write_to_alerts_table(data, metadata, db_path=None):
     """
     Stores detected anomaly payload (raw + scaled) alongside metadata.
     data: Dictionary containing "raw" and "scaled" metrics
     metadata: Dictionary containing process/system metadata
+    db_path: Optional database path. Defaults to ALERTS_DB_PATH; the benchmark
+             passes a temporary path so it never touches the user's alerts DB.
     """
-    conn = create_connection(ALERTS_DB_PATH)
+    if db_path is None:
+        db_path = ALERTS_DB_PATH
+    conn = create_connection(db_path)
     init_alerts_db(conn)
     conn.execute(
         f"INSERT INTO {ALERTS_TABLE_NAME} (timestamp, metadata, data) VALUES (?, ?, ?)",
