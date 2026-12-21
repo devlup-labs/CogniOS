@@ -1,6 +1,7 @@
 """Unit tests for the BlackBox recorder, heartbeat crash detection and replay."""
 
 import os
+import random
 import tempfile
 import time
 import unittest
@@ -146,6 +147,45 @@ class TestReplay(unittest.TestCase):
 
     def test_too_few_rows_yields_no_events(self):
         self.assertEqual(_build_events([{"timestamp": 1, "cpu_usage_percent": 99}] * 5), [])
+
+    def _rows(self, cpu=lambda i: 10.0, memory=lambda i: 50.0, count=600):
+        rng = random.Random(1)
+        return [{"timestamp": 1_700_000_000 + i, "cpu_usage_percent": cpu(i) + rng.gauss(0, 1.5),
+                 "memory_percent": memory(i) + rng.gauss(0, 0.2), "total_processes": 300}
+                for i in range(count)]
+
+    def test_long_busy_period_is_one_incident(self):
+        events = _build_events(self._rows(cpu=lambda i: 60.0 if 200 <= i < 500 else 10.0))
+        self.assertEqual([e["type"] for e in events], ["cpu_spike"])
+        self.assertEqual(events[0]["timestamp"], 1_700_000_200)
+        self.assertEqual(events[0]["duration_sec"], 299)
+        self.assertAlmostEqual(events[0]["peak"], 60, delta=6)
+
+    def test_short_dip_does_not_split_an_incident(self):
+        rows = self._rows(cpu=lambda i: 60.0 if 200 <= i < 500 and not 300 <= i < 310 else 10.0)
+        self.assertEqual(len(_build_events(rows)), 1)
+
+    def test_steady_noise_is_not_an_incident(self):
+        self.assertEqual(_build_events(self._rows()), [])
+
+    def test_small_memory_change_is_not_an_incident(self):
+        rows = self._rows(memory=lambda i: 51.0 if i >= 200 else 50.0)
+        self.assertEqual(_build_events(rows), [])
+
+    def test_busy_start_does_not_hide_later_load(self):
+        rows = self._rows(cpu=lambda i: 60.0 if i < 150 or i > 400 else 10.0)
+        events = _build_events(rows)
+        self.assertEqual([e["timestamp"] - 1_700_000_000 for e in events], [0, 401])
+
+    def test_brief_moderate_rise_is_ignored(self):
+        rows = self._rows(cpu=lambda i: 35.0 if 200 <= i < 205 else 10.0)
+        self.assertEqual(_build_events(rows), [])
+
+    def test_persistent_zombies_are_one_incident(self):
+        rows = self._rows()
+        for row in rows[100:400]:
+            row["zombie_processes"] = 8
+        self.assertEqual([e["type"] for e in _build_events(rows)], ["zombie_buildup"])
 
 
 if __name__ == "__main__":

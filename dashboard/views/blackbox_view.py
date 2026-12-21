@@ -336,11 +336,11 @@ def render():
                     </span>
                 </div>
                 <div class="cognios-metric-val" style="color:{inc_color}; font-size:32px;">
-                    {inc_count} <span style="font-size:14px; font-weight:500; color:#64748b;">INCIDENTS</span>
+                    {inc_count} <span style="font-size:14px; font-weight:500; color:#64748b;">{'INCIDENT' if inc_count == 1 else 'INCIDENTS'}</span>
                 </div>
                 <div style="margin-top: 14px; display:flex; justify-content:space-between; align-items:center; font-size:11.5px; font-family:'JetBrains Mono', monospace; color:#94a3b8; border-top: 1px solid #162336; padding-top: 8px;">
                     <span>Baselines: <strong style="color:#ffffff;">CPU {z_data.get('cpu_baseline', 0)}% / RAM {z_data.get('mem_baseline', 0)}%</strong></span>
-                    <span>Limits: <strong style="color:#a855f7;">±2.0σ / +3.0σ</strong></span>
+                    <span>Limits: <strong style="color:#a855f7;">+{config.BLACKBOX_Z_THRESHOLD}σ</strong></span>
                 </div>
             </div>
         """, unsafe_allow_html=True)
