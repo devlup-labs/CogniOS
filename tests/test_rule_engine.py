@@ -181,15 +181,11 @@ class TestRuleEngine(unittest.TestCase):
         from focusos import optimisation as opt
 
         with patch("os.geteuid", return_value=1000), \
-             patch.object(opt, "_has_cap_sys_nice", return_value=False), \
-             patch.object(resource, "RLIMIT_NICE", 13, create=True):
-
+             patch.object(opt, "_has_cap_sys_nice", return_value=False):
             with patch("resource.getrlimit", return_value=(0, 0)):
                 self.assertEqual(opt.get_min_settable_nice(), 20)
-
             with patch("resource.getrlimit", return_value=(30, 30)):
                 self.assertEqual(opt.get_min_settable_nice(), -10)
-
         with patch("os.geteuid", return_value=0):
             self.assertEqual(opt.get_min_settable_nice(), -20)
 

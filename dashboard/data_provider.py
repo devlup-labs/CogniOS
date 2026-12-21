@@ -1514,13 +1514,17 @@ def get_ai_post_mortem(user_query=None, scrub_minutes=0, history=None):
                     history=history
                 )
             else:
-                prompt = (
-                    f"Telemetry Context:\n{context}\n\n"
-                    "Provide a short executive post-mortem analysis of recent telemetry anomalies."
+                prompt = f"Telemetry Context:\n{context}\n\nUser Query: {user_query or 'Provide a short executive post-mortem analysis of recent telemetry anomalies.'}"
+                sys_p = (
+                    "You are CogniOS AI, an ultra-fast Linux kernel forensic & telemetry analyst.\n"
+                    "Format your response with clean markdown headers:\n"
+                    "### Executive Summary\n1-2 sentences\n\n"
+                    "### Key Observations\n- Bullet points with bold metrics (**CPU 58%**, **RAM 76.5%**)\n\n"
+                    "### Root Cause & Mitigation\n- Precise causal sequence and concrete action step\n"
                 )
                 ai_resp = ask_groq(
                     user_content=prompt,
-                    system_prompt="You are a telemetry analyst providing concise executive post-mortem reports.",
+                    system_prompt=sys_p,
                     model=groq_model,
                     stream=False,
                     api_key=groq_key
