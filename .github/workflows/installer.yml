@@ -81,7 +81,8 @@ jobs:
       - name: Install
         run: |
           runuser -u tester -- bash -c 'cd "$SRC" && sudo COGNIOS_START_DAEMON=0 bash ./install.sh' 2>&1 | tee /tmp/install.log
-          if grep -q 'Downloading' /tmp/install.log; then
+          # Match install.sh's own message; pip also prints "Downloading ...".
+          if grep -q '^CogniOS: Downloading' /tmp/install.log; then
             echo "::error::install.sh downloaded the source instead of using the checkout."
             exit 1
           fi

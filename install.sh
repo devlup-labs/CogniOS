@@ -99,6 +99,7 @@ else
     [[ -f "$SOURCE_DIR/cognios_as_daemon.py" ]] || die "Downloaded archive does not contain the CogniOS application files."
 fi
 
+# CI checks these lists: keep .github/scripts/check-system-packages.sh in sync.
 if command -v dnf >/dev/null 2>&1; then
     install_packages dnf \
         python3 python3-pip libnotify rsync xcb-util-cursor mesa-libGL nss \
