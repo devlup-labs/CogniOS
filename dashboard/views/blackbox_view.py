@@ -517,30 +517,60 @@ def render():
                 </div>
             """)
 
-            # Initialize AI postmortem on first load only
+            # Initialize AI postmortem and chat history
             if "ai_postmortem" not in st.session_state:
                 st.session_state["ai_postmortem"] = ""
 
+            if "bb_chat_history" not in st.session_state:
+                st.session_state["bb_chat_history"] = []
+
+            # Generate initial AI postmortem
             if not st.session_state["ai_postmortem"]:
                 with st.spinner("Analyzing telemetry..."):
-                    st.session_state["ai_postmortem"] = dp.get_ai_post_mortem(scrub_minutes=scrub_val)
+                    st.session_state["ai_postmortem"] = dp.get_ai_post_mortem(
+                        scrub_minutes=scrub_val
+                    )
 
-            # Always display the current AI response from session state
-            formatted_html = dp.format_ai_response_to_html(st.session_state["ai_postmortem"])
+            # Display current AI response
+            formatted_html = dp.format_ai_response_to_html(
+                st.session_state["ai_postmortem"]
+            )
+
             st.html(f"""
-                <div class="ai-response-container" style="min-height:190px; max-height:280px; overflow-y:auto; margin-bottom:14px; font-size:12.5px; padding: 4px;">
+                <div class="ai-response-container"
+                     style="min-height:190px; max-height:280px;
+                     overflow-y:auto; margin-bottom:14px;
+                     font-size:12.5px; padding:4px;">
                     {formatted_html}
                 </div>
             """)
 
-            # Helper to run a query and update session state
+            # Run AI query with session-specific conversation history
             def _run_ai_query(query_text):
                 with st.spinner("Querying AI..."):
-                    st.session_state["ai_postmortem"] = dp.get_ai_post_mortem(query_text, scrub_minutes=scrub_val)
+                    try:
+                        response = dp.get_ai_post_mortem(
+                            query_text,
+                            scrub_minutes=scrub_val,
+                            history=st.session_state["bb_chat_history"]
+                        )
+                        st.session_state["ai_postmortem"] = response
+                    except Exception as exc:
+                        st.error(f"AI query failed: {exc}")
 
-            # Query input with synthesize button
+            # Clear the current conversation
+            if st.button("Clear Conversation", key="bb_clear_chat"):
+                st.session_state["bb_chat_history"] = []
+                st.session_state["ai_postmortem"] = ""
+                st.rerun(scope="fragment")
+
+            # Query input form
             with st.form("bb_ai_query_form", border=False):
-                p_col1, p_col2 = st.columns([2.8, 1.2], vertical_alignment="center")
+                p_col1, p_col2 = st.columns(
+                    [2.8, 1.2],
+                    vertical_alignment="center"
+                )
+
                 with p_col1:
                     user_query = st.text_input(
                         "Ask AI Forensic Assistant",
@@ -548,11 +578,18 @@ def render():
                         label_visibility="collapsed",
                         key="bb_ai_query_input"
                     )
+
                 with p_col2:
-                    submitted = st.form_submit_button("Synthesize", type="primary", use_container_width=True, icon=":material/psychology:")
-                    if submitted and user_query.strip():
-                        _run_ai_query(user_query.strip())
-                        st.rerun(scope="fragment")
+                    submitted = st.form_submit_button(
+                        "Synthesize",
+                        type="primary",
+                        use_container_width=True,
+                        icon=":material/psychology:"
+                    )
+
+                if submitted and user_query.strip():
+                    _run_ai_query(user_query.strip())
+                    st.rerun(scope="fragment")
 
     # ---------------------------------------------------------
     # 6. Forensic Event Chain (Chronological Incident Replay)

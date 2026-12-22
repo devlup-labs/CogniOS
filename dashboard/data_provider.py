@@ -1481,7 +1481,7 @@ def format_ai_response_to_html(md_text: str) -> str:
     return "".join(formatted_chunks)
 
 
-def get_ai_post_mortem(user_query=None, scrub_minutes=0):
+def get_ai_post_mortem(user_query=None, scrub_minutes=0, history=None):
     """Generates real-time AI post-mortem report using Groq / LLM query engine,
     falling back to local deterministic analysis if API key is not configured."""
     conn = None
@@ -1503,15 +1503,32 @@ def get_ai_post_mortem(user_query=None, scrub_minutes=0):
         groq_model = os.environ.get("GROQ_MODEL") or getattr(config, "GROQ_MODEL", "llama-3.3-70b-versatile")
 
         if groq_key and groq_key != "your_groq_api_key_here" and len(groq_key) > 10:
-            prompt = f"Telemetry Context:\n{context}\n\nUser Query: {user_query or 'Provide a short executive post-mortem analysis of recent telemetry anomalies.'}"
-            sys_p = (
-                "You are CogniOS AI, an ultra-fast Linux kernel forensic & telemetry analyst.\n"
-                "Format your response with clean markdown headers:\n"
-                "### Executive Summary\n1-2 sentences\n\n"
-                "### Key Observations\n- Bullet points with bold metrics (**CPU 58%**, **RAM 76.5%**)\n\n"
-                "### Root Cause & Mitigation\n- Precise causal sequence and concrete action step\n"
-            )
-            ai_resp = ask_groq(user_content=prompt, system_prompt=sys_p, model=groq_model, stream=False, api_key=groq_key)
+            if user_query:
+                ai_resp = query_telemetry(
+                    user_query=user_query,
+                    conn=conn,
+                    stream=False,
+                    model=groq_model,
+                    api_key=groq_key,
+                    crash_time=target_time,
+                    history=history
+                )
+            else:
+                prompt = f"Telemetry Context:\n{context}\n\nUser Query: {user_query or 'Provide a short executive post-mortem analysis of recent telemetry anomalies.'}"
+                sys_p = (
+                    "You are CogniOS AI, an ultra-fast Linux kernel forensic & telemetry analyst.\n"
+                    "Format your response with clean markdown headers:\n"
+                    "### Executive Summary\n1-2 sentences\n\n"
+                    "### Key Observations\n- Bullet points with bold metrics (**CPU 58%**, **RAM 76.5%**)\n\n"
+                    "### Root Cause & Mitigation\n- Precise causal sequence and concrete action step\n"
+                )
+                ai_resp = ask_groq(
+                    user_content=prompt,
+                    system_prompt=sys_p,
+                    model=groq_model,
+                    stream=False,
+                    api_key=groq_key
+                )
             if ai_resp:
                 return ai_resp
 
