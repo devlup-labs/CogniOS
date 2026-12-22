@@ -34,7 +34,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: ["ubuntu:24.04", "fedora:latest", "archlinux:latest"]
+        # start_daemon "" (install.sh treats empty as unset) covers the
+        # no-terminal path: the installer must not ask and must not fail.
+        include:
+          - image: ubuntu:24.04
+            start_daemon: "0"
+          - image: fedora:latest
+            start_daemon: "0"
+          - image: archlinux:latest
+            start_daemon: ""
     container:
       image: ${{ matrix.image }}
     defaults:
@@ -75,15 +83,22 @@ jobs:
       # if it downloaded the source from main instead.
       #
       # systemd is not running in these containers (it is not PID 1 and there
-      # is no user session bus), so the daemon cannot be started.
-      # COGNIOS_START_DAEMON=0 skips that step; the unit file is still written
-      # and checked below.
+      # is no user session bus), so the daemon cannot be started. The service
+      # start is skipped (COGNIOS_START_DAEMON=0, or unset with no terminal),
+      # and "systemctl --global enable" only runs where systemctl exists; it
+      # just creates a symlink. The unit file is still written and checked.
       - name: Install
+        env:
+          START_DAEMON: ${{ matrix.start_daemon }}
         run: |
-          runuser -u tester -- bash -c 'cd "$SRC" && sudo COGNIOS_START_DAEMON=0 bash ./install.sh' 2>&1 | tee /tmp/install.log
+          runuser -u tester -- bash -c 'cd "$SRC" && sudo COGNIOS_START_DAEMON="$START_DAEMON" bash ./install.sh' 2>&1 | tee /tmp/install.log
           # Match install.sh's own message; pip also prints "Downloading ...".
           if grep -q '^CogniOS: Downloading' /tmp/install.log; then
             echo "::error::install.sh downloaded the source instead of using the checkout."
+            exit 1
+          fi
+          if [[ -z "$START_DAEMON" ]] && ! grep -q '^CogniOS: No terminal to ask on' /tmp/install.log; then
+            echo "::error::install.sh did not skip the daemon prompt without a terminal."
             exit 1
           fi
 
