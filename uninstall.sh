@@ -54,6 +54,10 @@ main() {
     systemctl --global disable cognios.service 2>/dev/null || warn "Could not disable the globally enabled CogniOS service."
     rm -f /etc/systemd/user/cognios.service
     rm -f /usr/local/bin/cognios
+    # install.sh links /usr/bin/cognios to the wrapper; leave anything else alone.
+    if [[ -L /usr/bin/cognios && "$(readlink /usr/bin/cognios)" == /usr/local/bin/cognios ]]; then
+        rm -f /usr/bin/cognios
+    fi
     rm -f /usr/share/applications/cognios.desktop
     rm -f /usr/share/icons/hicolor/256x256/apps/cognios.png
 
