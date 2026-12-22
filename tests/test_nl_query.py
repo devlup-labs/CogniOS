@@ -1,5 +1,19 @@
+import sys
 import unittest
+from types import ModuleType
 from unittest.mock import patch
+
+# Stub Groq so tests can run without the optional package
+groq_stub = ModuleType("groq")
+
+
+class GroqStub:
+    def __init__(self, *args, **kwargs):
+        pass
+
+
+groq_stub.Groq = GroqStub
+sys.modules["groq"] = groq_stub
 
 from blackbox import nl_query
 
