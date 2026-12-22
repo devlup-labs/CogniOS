@@ -304,7 +304,11 @@ RestartSec=3
 [Install]
 WantedBy=default.target
 SERVICE
-systemctl --global enable cognios.service
+if command -v systemctl >/dev/null 2>&1; then
+    systemctl --global enable cognios.service
+else
+    warn "systemctl not found; the CogniOS service was installed but not enabled."
+fi
 
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database /usr/share/applications || true
 command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -f -t /usr/share/icons/hicolor || true
