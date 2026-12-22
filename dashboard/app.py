@@ -1346,6 +1346,22 @@ st.markdown("""
             grid-template-columns: 1fr !important;
         }
     }
+    [data-testid="stBaseButton-primary"],
+    button[kind="primary"] {
+        background-color: #00f5c4 !important;
+        border-color: #00f5c4 !important;
+        color: #05080e !important;
+        font-weight: 600 !important;
+    }
+    [data-testid="stBaseButton-primary"] p,
+    button[kind="primary"] p {
+        color: #05080e !important;
+    }
+    [data-testid="stBaseButton-primary"]:hover,
+    button[kind="primary"]:hover {
+        background-color: #00d9ae !important;
+        border-color: #00d9ae !important;
+    }
 </style>
 """, unsafe_allow_html=True)
 

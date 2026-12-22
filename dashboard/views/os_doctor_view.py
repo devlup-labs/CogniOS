@@ -296,7 +296,7 @@ def render():
         d1, d2, d3 = st.columns(3)
         with d1:
             st.html(f"""
-                <div style="background:linear-gradient(180deg, #101726 0%, #0a0f19 100%); border:1px solid rgba(255,255,255,0.06); border-radius:10px; padding:16px;">
+                <div style="background:linear-gradient(180deg, #101726 0%, #0a0f19 100%); border:1px solid rgba(255,255,255,0.06); border-radius:10px; padding:16px; min-height:118px; display:flex; flex-direction:column; justify-content:space-between; box-sizing:border-box;">
                     <div style="font-size:10.5px; color:#64748b; font-family:'JetBrains Mono'; font-weight:700; text-transform:uppercase;">Open File Descriptors</div>
                     <div style="font-size:24px; font-weight:800; color:#ffffff; font-family:'JetBrains Mono'; margin-top:4px;">
                         {open_files_str} <span style="font-size:11px; color:#00f5c4; font-weight:600;">FDs</span>
@@ -307,7 +307,7 @@ def render():
 
         with d2:
             st.html(f"""
-                <div style="background:linear-gradient(180deg, #101726 0%, #0a0f19 100%); border:1px solid rgba(255,255,255,0.06); border-radius:10px; padding:16px;">
+                <div style="background:linear-gradient(180deg, #101726 0%, #0a0f19 100%); border:1px solid rgba(255,255,255,0.06); border-radius:10px; padding:16px; min-height:118px; display:flex; flex-direction:column; justify-content:space-between; box-sizing:border-box;">
                     <div style="font-size:10.5px; color:#64748b; font-family:'JetBrains Mono'; font-weight:700; text-transform:uppercase;">CPU Time ({drill.get('thread_count', 1)} Threads)</div>
                     <div style="font-size:13.5px; font-weight:700; color:#ffffff; font-family:'JetBrains Mono'; margin-top:6px; display:flex; gap:14px;">
                         <span>User: <strong style="color:#38bdf8;">{drill.get('user_time', 'N/A')}s</strong></span>
@@ -322,7 +322,7 @@ def render():
 
         with d3:
             st.html(f"""
-                <div style="background:linear-gradient(180deg, #101726 0%, #0a0f19 100%); border:1px solid rgba(255,255,255,0.06); border-radius:10px; padding:16px;">
+                <div style="background:linear-gradient(180deg, #101726 0%, #0a0f19 100%); border:1px solid rgba(255,255,255,0.06); border-radius:10px; padding:16px; min-height:118px; display:flex; flex-direction:column; justify-content:space-between; box-sizing:border-box;">
                     <div style="font-size:10.5px; color:#64748b; font-family:'JetBrains Mono'; font-weight:700; text-transform:uppercase;">Context Switches</div>
                     <div style="font-size:13.5px; font-weight:700; color:#ffffff; font-family:'JetBrains Mono'; margin-top:6px; display:flex; gap:14px;">
                         <span>Voluntary: <strong style="color:#00f5c4;">{drill.get('vol_ctx', 'N/A')}</strong></span>
