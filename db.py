@@ -142,6 +142,7 @@ LAYER1_NEW_COLUMNS = {
     "cpu_iowait_percent":              "REAL",     # % of CPU time in iowait
     "cpu_psi_some_avg10":              "REAL",     # /proc/pressure/cpu
     "memory_psi_full_avg10":           "REAL",     # /proc/pressure/memory
+    "memory_psi_some_avg10":           "REAL",     # /proc/pressure/memory (FocusOS psi_mem_some)
     "io_psi_some_avg10":               "REAL",     # /proc/pressure/io
     "io_psi_full_avg10":               "REAL",     # /proc/pressure/io
     "direct_reclaim_rate":             "REAL",     # allocstall_* per second

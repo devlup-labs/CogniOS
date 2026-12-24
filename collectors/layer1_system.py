@@ -486,6 +486,7 @@ def collect_layer1_metrics():
         "cpu_iowait_percent": cpu_iowait_percent,
         "cpu_psi_some_avg10": cpu_psi["some"],
         "memory_psi_full_avg10": memory_psi["full"],
+        "memory_psi_some_avg10": memory_psi["some"],
         "io_psi_some_avg10": io_psi["some"],
         "io_psi_full_avg10": io_psi["full"],
         "direct_reclaim_rate": direct_reclaim_rate,
