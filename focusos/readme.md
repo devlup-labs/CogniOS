@@ -78,7 +78,7 @@ The rule engine (`rules/rule_engine.py`) matches process names to workloads usin
 - **Strong** (IDEs, editors, language servers): count as coding evidence whenever they are running.
 - **Weak** (shells, terminals, `tmux`, `git`, and interpreters such as `python3` and `node`): open on almost every desktop, so they count only when the process uses at least `RULE_WEAK_SIGNAL_CPU_THRESHOLD` CPU (default 10%, set in `config.py`). Below that they are ignored, however much RAM they use, so an idle desktop with a terminal open stays `IDLE`.
 
-CogniOS's own processes are ignored for every workload. They are recognised by pid, or by a command line that contains `cognios` or the project folder.
+CogniOS's own processes are ignored. They are recognised by pid, or by a command line that contains `cognios` or the project folder. The command line is checked only for weak and unrecognised names, so an editor or compiler working in a CogniOS folder still counts.
 
 ---
 
