@@ -27,9 +27,12 @@ The focus right now is two modules:
 
 ### Next
 
-- Baselines that follow your daily habits (work hours vs. night)
-- Feedback on alerts ("this was normal") so OS Doctor learns from you
-- BlackBox linking incidents to the process that caused them
+- Baselines that follow your daily habits (work hours vs. night):
+  #131, #132
+- Feedback on alerts ("this was normal") so OS Doctor learns from you:
+  #129, #130
+- BlackBox finding the process that caused each incident, and exporting
+  incident reports: #133, #134
 
 ### Later
 
