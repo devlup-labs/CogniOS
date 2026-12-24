@@ -28,7 +28,8 @@ _PROJECT_ROOT = os.path.join(os.path.normcase(os.path.dirname(os.path.abspath(co
 def _is_cognios_process(proc: dict, cache: dict) -> bool:
     """Returns True if the process is part of CogniOS itself (daemon, launcher or dashboard).
 
-    psutil reports these as plain "python3", so they are recognised by pid or command line.
+    The launcher and dashboard run as a plain Python interpreter, so the name is not enough;
+    they are recognised by pid or command line.
     """
     pid = proc.get("pid")
     if pid is not None and pid == os.getpid():
@@ -113,7 +114,12 @@ def evaluate(processes: list[dict], system_metrics: dict) -> dict:
         name = proc.get("name", "")
         if is_protected_process(name):
             continue
-        if _is_cognios_process(proc, own_process_cache):
+
+        matched_bucket = match_process_to_bucket(name)
+        weak_signal = matched_bucket == "CODING" and is_weak_signal(name)
+
+        # Known apps (an editor or compiler) are the user's work even on a CogniOS folder
+        if (matched_bucket is None or weak_signal) and _is_cognios_process(proc, own_process_cache):
             continue
 
         cpu = float(proc.get("cpu_percent") if proc.get("cpu_percent") is not None else (proc.get("cpu") or 0.0))
@@ -127,10 +133,8 @@ def evaluate(processes: list[dict], system_metrics: dict) -> dict:
             elif hasattr(mem_info, "rss"):
                 ram_mb = float(mem_info.rss) / (1024 * 1024)
         
-        matched_bucket = match_process_to_bucket(name)
-
         # Idle shell/interpreter: no CODING evidence, and not UNKNOWN either (that would block IDLE)
-        if matched_bucket == "CODING" and is_weak_signal(name) and cpu < weak_cpu_threshold:
+        if weak_signal and cpu < weak_cpu_threshold:
             continue
 
         # Relevance filter: process must meet CPU/RAM threshold or be an explicit vocab match
