@@ -17,7 +17,7 @@ It watches your Linux machine every second, works out what you are doing, spots 
 | :---: | :---: | :---: |
 | [![OS Doctor view with the anomaly index and top resource users](docs/images/os-doctor.png)](docs/images/os-doctor.png) | [![FocusOS view detecting a compilation workload](docs/images/focusos.png)](docs/images/focusos.png) | [![BlackBox view with the 30-minute recording timeline](docs/images/blackbox.png)](docs/images/blackbox.png) |
 
-**[Install it](#getting-started)** · **[Contribute](#contributing)** · **[Easy first issues](https://github.com/devlup-labs/CogniOS/labels/good%20first%20issue)** · **[Chat on Discord](https://discord.gg/Y26FAsynyB)**
+**[Install it](#getting-started)** · **[Roadmap](docs/ROADMAP.md)** · **[Contribute](#contributing)** · **[Easy first issues](https://github.com/devlup-labs/CogniOS/labels/good%20first%20issue)** · **[Chat on Discord](https://discord.gg/Y26FAsynyB)**
 
 ### Intelligent OS Observability, Anomaly Diagnosis, Dynamic Workload Prioritization & Crash Forensics Platform
 
