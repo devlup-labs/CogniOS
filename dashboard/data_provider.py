@@ -31,6 +31,7 @@ if BASE_DIR not in sys.path:
 
 import config
 from config import DB_PATH, BLACKBOX_DB_PATH, ALERTS_DB_PATH
+from collectors.power_monitor import PowerMonitor, ProcessPowerEstimator
 
 # Ensure database paths are always absolute regardless of current working directory
 if not os.path.isabs(BLACKBOX_DB_PATH):
@@ -41,6 +42,8 @@ if not os.path.isabs(ALERTS_DB_PATH):
     ALERTS_DB_PATH = os.path.join(BASE_DIR, ALERTS_DB_PATH)
 
 SIMULATION_STATE_PATH = os.path.join(BASE_DIR, "simulation_state.json")
+_power_monitor = PowerMonitor()
+_process_power_estimator = ProcessPowerEstimator()
 
 # Subsystem Imports with Safe Fallbacks
 from blackbox.recorder import get_blackbox_conn, get_window_rows
@@ -453,7 +456,12 @@ def get_live_system_metrics():
             "net_out_mb": n_out,
             "total_procs": 420 + random.randint(-3, 3),
             "running_procs": len(sim.get("processes", [])) or 4,
-            "net_interface": "eth0 (simulated stream)"
+            "net_interface": "eth0 (simulated stream)",
+            "power_available": False,
+            "power_w": None,
+            "power_source": None,
+            "power_status": "not_available",
+            "app_power_estimates": [],
         }
 
     cpu_sample = sample_system_cpu(min_interval_sec=0.05)
@@ -527,6 +535,12 @@ def get_live_system_metrics():
     if len(_telemetry_history_buffer) > 120:
         _telemetry_history_buffer.pop(0)
 
+    power_reading = _power_monitor.sample()
+    power_available = power_reading["available"]
+
+    app_power_estimates = _process_power_estimator.sample(
+        power_reading["power_w"] if power_available else None
+    )
     return {
         "timestamp": now_str,
         "cpu_pct": cpu_pct,
@@ -548,7 +562,12 @@ def get_live_system_metrics():
         "net_out_mb": net_out_mb,
         "total_procs": running_procs,
         "running_procs": running_procs,
-        "net_interface": active_iface
+        "net_interface": active_iface,
+        "power_available": power_available,
+        "power_w": power_reading["power_w"],
+        "power_source": power_reading["source"],
+        "power_status": power_reading["status"],
+        "app_power_estimates": app_power_estimates
     }
 
 

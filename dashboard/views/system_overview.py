@@ -153,9 +153,46 @@ def render():
                 </div>
             </div>
         """)
+    # ---------------------------------------------------------
+    # 3. Power Usage
+    # ---------------------------------------------------------
+    st.markdown("### ⚡ Power Usage")
+
+    power_col, apps_col = st.columns([1, 2])
+
+    with power_col:
+        power_available = metrics.get("power_available", False)
+        power_status = metrics.get("power_status", "not_available")
+        power_w = metrics.get("power_w")
+        power_source = metrics.get("power_source")
+
+        if power_available and power_w is not None:
+            st.metric("System Power", f"{power_w:.2f} W")
+            st.caption(f"Source: {power_source}")
+        elif power_status == "warming_up":
+            st.info("Power measurement warming up...")
+        else:
+            st.info("Not available")
+
+    with apps_col:
+        st.markdown("**Top Power-Using Apps**")
+        app_estimates = metrics.get("app_power_estimates", [])
+
+        if app_estimates:
+            st.dataframe(
+                app_estimates,
+                use_container_width=True,
+                hide_index=True,
+            )
+            st.caption(
+                "Estimated power based on CPU-time share; "
+                "these are not direct per-app power measurements."
+            )
+        else:
+            st.caption("Application power estimates not available yet.")
 
     # ---------------------------------------------------------
-    # 3. Main Operational Deck (Trends + Process Monitor)
+    # 4. Main Operational Deck (Trends + Process Monitor)
     # ---------------------------------------------------------
     col_left, col_right = st.columns([1.9, 1.1])
 
