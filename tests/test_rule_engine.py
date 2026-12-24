@@ -304,6 +304,17 @@ class TestRuleEngine(unittest.TestCase):
         self.assertEqual(match_process_to_bucket("bash"), "CODING")
 
 
+    def test_16_editor_on_cognios_folder_counts(self):
+        """Known editors and compilers count even when their command line mentions CogniOS."""
+        procs = [
+            self._proc(900012, "vim", 1.0, 30.0, ["vim", "/home/u/CogniOS/config.py"]),
+            self._proc(900013, "gcc", 60.0, 200.0, ["gcc", "/home/u/CogniOS/a.c"]),
+            self._proc(900014, "python3", 25.0, 250.0, ["python3", "/home/u/CogniOS/main.py"]),
+        ]
+        scores = evaluate(procs, {"cpu_usage_percent": 30.0, "memory_used": 4000.0, "core_count": 4})
+        self.assertEqual([p["pid"] for p in scores["CODING"]["matched_processes"]], [900012])
+        self.assertEqual(scores["COMPILATION"]["process_count"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()
