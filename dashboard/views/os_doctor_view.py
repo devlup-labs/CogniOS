@@ -1,5 +1,7 @@
 """OS Doctor AI Anomaly Diagnostics View matching modern cyber-command design."""
 
+from html import escape
+
 import streamlit as st
 import plotly.graph_objects as go
 import dashboard.data_provider as dp
@@ -245,14 +247,29 @@ def render():
                         </div>
                         <div style="margin-bottom:10px;">
                             <div style="font-size:10.5px; font-weight:700; color:#64748b; font-family:'JetBrains Mono'; text-transform:uppercase; margin-bottom:4px;">Causal Diagnosis</div>
-                            <div style="font-size:13.5px; color:#e2e8f0; line-height:1.55; background:#070a12; padding:10px 14px; border-radius:8px; border-left:3px solid {badge_fg}; font-family:'Plus Jakarta Sans', sans-serif;">{diag['cause']}</div>
+                            <div style="font-size:13.5px; color:#e2e8f0; line-height:1.55; background:#070a12; padding:10px 14px; border-radius:8px; border-left:3px solid {badge_fg}; font-family:'Plus Jakarta Sans', sans-serif;">{escape(diag['cause'])}</div>
                         </div>
                         <div style="display:flex; align-items:center; gap:8px;">
                             <span style="font-size:10.5px; font-weight:700; color:#00f5c4; font-family:'JetBrains Mono';">ACTION:</span>
-                            <span style="font-size:12px; color:#38bdf8; font-weight:600; font-family:'JetBrains Mono'; background:rgba(56, 189, 248, 0.08); padding:3px 10px; border-radius:4px; border:1px solid rgba(56,189,248,0.2);">{diag['suggested_action']}</span>
+                            <span style="font-size:12px; color:#38bdf8; font-weight:600; font-family:'JetBrains Mono'; background:rgba(56, 189, 248, 0.08); padding:3px 10px; border-radius:4px; border:1px solid rgba(56,189,248,0.2);">{escape(diag['suggested_action'])}</span>
                         </div>
                     </div>
                 """)
+
+                with st.expander("What was sent?"):
+                    prompt = diag.get("prompt")
+                    if not isinstance(prompt, dict):
+                        st.caption("No request record is available for this diagnosis.")
+                    else:
+                        if prompt.get("cached"):
+                            st.caption("Cached answer. This is the original request.")
+                        if prompt.get("local_fallback"):
+                            st.caption("Local rule-based answer. Provider attempts may have failed.")
+                        if prompt.get("messages"):
+                            st.caption("Providers attempted: " + ", ".join(prompt.get("providers", [])))
+                            st.json(prompt["messages"])
+                        else:
+                            st.caption("No provider request was made.")
 
                 with st.expander(f"🔍 Telemetry Snapshot & Metadata (Alert #{diag['alert_id']})"):
                     t1, t2 = st.columns(2)

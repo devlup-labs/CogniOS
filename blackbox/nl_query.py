@@ -9,6 +9,9 @@ from pathlib import Path
 
 load_dotenv(dotenv_path=Path(__file__).resolve().parent.parent / ".env")
 
+import psutil
+import config
+from utils.llm_privacy import redact_messages, restore_names
 from groq import Groq
 from blackbox.recorder import get_blackbox_conn
 from blackbox.replay import build_llm_context
@@ -207,7 +210,10 @@ def query_telemetry(
     api_key: str | None = None,
     crash_time: float | None = None,
     crash_info: dict | None = None,
-    history: list | None = None
+    history: list | None = None,
+    *,
+    sent_messages: list | None = None,
+    known_names: set | None = None,
 ) -> str:
     """
     Query telemetry using session-specific conversation history.
@@ -262,7 +268,9 @@ def query_telemetry(
             model=model,
             stream=stream,
             api_key=api_key,
-            history=request_history
+            history=request_history,
+            sent_messages=sent_messages,
+            known_names=_cli_names if history is None else known_names,
         )
 
         # Validate the response before saving the exchange.
@@ -336,7 +344,10 @@ def ask_groq(
     model: str = GROQ_MODEL,
     stream: bool = True,
     api_key: str | None = None,
-    history: list | None = None
+    history: list | None = None,
+    *,
+    sent_messages: list | None = None,
+    known_names: set | None = None,
 ) -> str:
     effective_api_key = api_key or os.environ.get("GROQ_API_KEY") or GROQ_API_KEY
     if not effective_api_key or effective_api_key == "your_groq_api_key_here":
@@ -355,6 +366,18 @@ def ask_groq(
     elif user_content:
         messages.append({"role": "user", "content": user_content})
 
+    aliases = {}
+    if config.LLM_PRIVACY_MODE != "off":
+        # Replay reports aggregate counts. Questions and history can still name processes.
+        names = {p.info["name"] for p in psutil.process_iter(["name"])}
+        if known_names is not None:
+            names.update(known_names)
+        messages, aliases = redact_messages(messages, names)
+        if known_names is not None:
+            known_names.update(aliases.values())
+    if sent_messages is not None:
+        sent_messages[:] = messages
+
     if stream:
         completion = _groq_chat_completion(
             client=client,
@@ -368,10 +391,13 @@ def ask_groq(
         full_response = []
         for chunk in completion:
             content = chunk.choices[0].delta.content or ""
-            print(content, end="", flush=True)
+            if not aliases:
+                print(content, end="", flush=True)
             full_response.append(content)
-        print()  # Newline after streaming finishes
-        return "".join(full_response)
+        # A provider can split one alias across multiple chunks.
+        answer = restore_names("".join(full_response), aliases)
+        print(answer if aliases else "")
+        return answer
     else:
         completion = _groq_chat_completion(
             client=client,
@@ -382,10 +408,11 @@ def ask_groq(
             temperature=1.0,
         )
         response_text = completion.choices[0].message.content or ""
-        return response_text
+        return restore_names(response_text, aliases)
 
 
 _chat_history = []
+_cli_names = set()
 
 
 def main():

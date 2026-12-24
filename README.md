@@ -331,6 +331,25 @@ Any user can *raise* a process's `nice` value, but *lowering* it — boosting th
 
 ---
 
+## Data sent to AI providers
+
+OS Doctor can send a process name, PID, parent PID, status and system metrics to
+Groq or Gemini, with Ollama as a local fallback. BlackBox sends Groq a telemetry
+summary, event timeline and crash signals. Chat also includes your question and
+recent conversation. A failed request may still have reached the provider.
+
+Set `LLM_PRIVACY_MODE=redact` in `.env` and restart the daemon and dashboard to
+replace process names with aliases such as `proc_1`. The default is `off`.
+OS Doctor uses the process in the alert. BlackBox recognizes running process
+names and names it previously matched in this conversation. It can miss names
+you type for programs that have already exited. PIDs, metrics and other free
+text remain visible to providers. Avoid entering secrets.
+
+Open **What was sent?** to inspect the outgoing messages. OS Doctor stores
+the request with the diagnosis in the local alerts database. BlackBox keeps
+the latest request in the dashboard session. Answers show the original names
+locally, even in redact mode.
+
 ## Running Tests
 
 ```bash

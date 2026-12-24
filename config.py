@@ -74,6 +74,8 @@ RULE_SCORE_WEIGHT_PERSISTENCE = 0.10  # weight for temporal persistence
 
 # Blackbox config
 
+# Only an explicit "off" disables redaction, including when the setting is misspelled.
+LLM_PRIVACY_MODE = os.getenv("LLM_PRIVACY_MODE", "off").strip().lower()
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
 GROQ_MODEL = os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b")
 BLACKBOX_CHAT_HISTORY_MAX_EXCHANGES = int(
