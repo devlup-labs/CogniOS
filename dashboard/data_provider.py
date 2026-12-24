@@ -43,6 +43,7 @@ if not os.path.isabs(ALERTS_DB_PATH):
 SIMULATION_STATE_PATH = os.path.join(BASE_DIR, "simulation_state.json")
 
 # Subsystem Imports with Safe Fallbacks
+from os_doctor.alerts_db import read_model_status
 from blackbox.recorder import get_blackbox_conn, get_window_rows
 try:
     from blackbox.replay import replay, build_llm_context
@@ -779,6 +780,10 @@ def get_process_drilldown(pid):
             "invol_ctx": "N/A",
             "sockets": []
         }
+
+
+def get_os_doctor_model_status():
+    return read_model_status(ALERTS_DB_PATH)
 
 
 def get_os_doctor_diagnoses(limit=20, severity_filter=None, search_query=None):
