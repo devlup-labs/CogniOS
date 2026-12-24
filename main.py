@@ -12,10 +12,17 @@ if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
 
+def _require_linux():
+    """Exits with a short message on systems other than Linux."""
+    if sys.platform != "linux":
+        print("CogniOS is Linux only. On Windows, use WSL2.", file=sys.stderr)
+        raise SystemExit(1)
+
+
 def _get_venv_python():
     """Returns the path to the virtual environment python executable if it exists."""
     candidates = [
-        os.path.join(BASE_DIR, ".venv", "Scripts", "python.exe") if sys.platform == "win32" else os.path.join(BASE_DIR, ".venv", "bin", "python"),
+        os.path.join(BASE_DIR, ".venv", "bin", "python"),
         os.path.expanduser("~/venv/bin/python"),
     ]
     for candidate in candidates:
@@ -146,6 +153,7 @@ def main(ui_mode="desktop", install_deps=False):
 
 
 if __name__ == "__main__":
+    _require_linux()
     parser = argparse.ArgumentParser()
     parser.add_argument("--ui", choices=("browser", "desktop"), default="desktop")
     parser.add_argument("--install-deps", action="store_true")

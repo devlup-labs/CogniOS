@@ -235,6 +235,8 @@ CogniOS/
 
 ## Getting Started
 
+> **CogniOS is Linux-only**, because it reads kernel interfaces such as `/proc` and `/sys`. On Windows, use WSL2: the collectors, OS Doctor, BlackBox and tests work there (PSI depends on the WSL kernel). macOS and native Windows are not supported; `main.py` exits with a message there. See [CONTRIBUTING.md](CONTRIBUTING.md#development-setup) for details.
+
 ### Option 1: One-Command Linux Installation (Recommended)
 
 Install the complete CogniOS project (`/opt/cognios`, isolated Python virtual environment, `cognios` CLI, desktop launcher, and `systemd` user daemon service) with a single `curl` command:
