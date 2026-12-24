@@ -1,5 +1,44 @@
 # CogniOS Roadmap and Project Ideas
 
+## Where CogniOS is heading
+
+**Goal:** a Linux assistant that learns how *you* use your machine and
+tells you, in plain words, when something is wrong and why.
+
+The focus right now is two modules:
+
+- **OS Doctor:** catch unusual behaviour (CPU, memory, disk, I/O pressure)
+  against *your* normal, not a fixed threshold.
+- **BlackBox:** record the last 30 minutes so you can replay and ask what
+  happened before a slowdown or crash.
+
+### Done
+
+- Telemetry collection (system + per-process) with SQLite storage
+- FocusOS workload detection and priority tuning
+- OS Doctor benchmark with real fault injection (#103)
+- BlackBox incident merging (#107) and chat history (#59)
+
+### Now
+
+- A detector that keeps learning instead of a fixed model (RRCF):
+  #125, #126, #127
+- Per-metric detection so a single bad metric is caught (#116)
+
+### Next
+
+- Baselines that follow your daily habits (work hours vs. night)
+- Feedback on alerts ("this was normal") so OS Doctor learns from you
+- BlackBox linking incidents to the process that caused them
+
+### Later
+
+- The larger project ideas below
+
+---
+
+## Larger project ideas
+
 Small, well-scoped work lives in [GitHub Issues](https://github.com/devlup-labs/CogniOS/issues).
 This page lists **larger projects**, the kind suitable for longer programs
 (GSoC-style summer projects, final-year projects, or a sustained SWoC streak).
@@ -73,6 +112,7 @@ Mentor: the [maintainer](../MAINTAINERS.md).
   rollback, and drift detection that tells the user when a baseline is stale.
 - **Skills:** anomaly detection, scikit-learn, Python.
 - **Difficulty / size:** medium / M.
+- **Started in:** #125, #126, #127 (continuously learning RRCF detector).
 
 ## 6. eBPF telemetry layer
 
