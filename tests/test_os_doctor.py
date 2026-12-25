@@ -114,6 +114,73 @@ class TestTrainedModels(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 _load_workload_assets(0)
 
+class TestGroqModelValidation(unittest.TestCase):
+
+    @patch.dict(os.environ, {
+        "GROQ_API_KEY": "test-key",
+        "GROQ_MODEL": "test-model"
+    })
+    @patch.object(llm_layer, "Groq")
+    def test_configured_model_is_available(self, mock_groq):
+        from types import SimpleNamespace
+
+        mock_groq.return_value.models.list.return_value = SimpleNamespace(
+            data=[SimpleNamespace(id="test-model")]
+        )
+
+        warning = llm_layer.validate_groq_model()
+
+        self.assertIsNone(warning)
+        mock_groq.assert_called_once_with(
+            api_key="test-key",
+            timeout=15.0
+        )
+
+    @patch.dict(os.environ, {
+        "GROQ_API_KEY": "test-key",
+        "GROQ_MODEL": "unavailable-model"
+    })
+    @patch.object(llm_layer, "Groq")
+    def test_configured_model_is_unavailable(self, mock_groq):
+        from types import SimpleNamespace
+
+        mock_groq.return_value.models.list.return_value = SimpleNamespace(
+            data=[SimpleNamespace(id="another-model")]
+        )
+
+        warning = llm_layer.validate_groq_model()
+
+        self.assertIsNotNone(warning)
+        self.assertIn("unavailable-model", warning)
+
+    @patch.dict(os.environ, {
+        "GROQ_API_KEY": "",
+        "GROQ_MODEL": "test-model"
+    })
+    @patch.object(config, "GROQ_API_KEY", "")
+    @patch.object(llm_layer, "Groq")
+    def test_missing_api_key_skips_validation(self, mock_groq):
+        warning = llm_layer.validate_groq_model()
+
+        self.assertIsNone(warning)
+        mock_groq.assert_not_called()
+
+    @patch.dict(os.environ, {
+        "GROQ_API_KEY": "test-key",
+        "GROQ_MODEL": "test-model"
+    })
+    @patch.object(llm_layer, "Groq")
+    def test_api_error_returns_warning(self, mock_groq):
+        mock_groq.return_value.models.list.side_effect = Exception(
+            "Mock API error"
+        )
+
+        warning = llm_layer.validate_groq_model()
+
+        self.assertIsNotNone(warning)
+        self.assertIn("Could not validate", warning)
+        self.assertIn("Mock API error", warning)
+
 
 if __name__ == "__main__":
     unittest.main()
