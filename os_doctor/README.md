@@ -132,6 +132,15 @@ alerts still count as detections and quiet periods can count false alarms.
 4. Writes `benchmark_report.json` and `benchmark_report.md` to `--output-dir`
    (default `benchmark_results/`).
 
+The console and Markdown report show **Detector overhead** separately from
+fault results. The JSON field `detector_overhead` contains the prediction
+count, mean and p95 latency in milliseconds, peak sampled process RSS in MB,
+and predictor-thread CPU percentage. Each sample covers scoring and prediction
+together, excluding input preparation, alert writes and sleep. RSS is sampled
+immediately afterwards across the benchmark process, so it can miss brief
+peaks. CPU percentage divides the predictor thread's CPU time by elapsed
+inference time and excludes other threads.
+
 Safety limits:
 
 - Memory cap: `--max-memory-mb` (default 256 MB), clamped at run time to 25% of

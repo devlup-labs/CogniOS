@@ -23,6 +23,9 @@ import sys
 import tempfile
 import threading
 import time
+from contextlib import contextmanager
+
+import numpy as np
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -36,6 +39,7 @@ from config import BASE_DIR, WORKLOADS
 from os_doctor import alerts_db
 from os_doctor.benchmark_scoring import (
     FAULT_LABELS,
+    format_overhead,
     render_markdown_report,
     score_fault_windows,
 )
@@ -410,6 +414,36 @@ def _layer2_loop(db_path, stop_event, errors):
             conn.close()
 
 
+class DetectorProfiler:
+    """Measure successful inference steps, excluding preparation and alert I/O."""
+
+    def __init__(self):
+        self.process = psutil.Process()
+        self.wall_ns = []
+        self.cpu_ns = 0
+        self.peak_rss = 0
+
+    @contextmanager
+    def measure(self):
+        start = time.perf_counter_ns()
+        cpu = time.thread_time_ns()
+        yield
+        self.cpu_ns += time.thread_time_ns() - cpu
+        self.wall_ns.append(time.perf_counter_ns() - start)
+        self.peak_rss = max(self.peak_rss, self.process.memory_info().rss)
+
+    def summary(self):
+        total = sum(self.wall_ns)
+        count = len(self.wall_ns)
+        return {
+            "predictions": count,
+            "mean_ms": total / count / 1e6 if count else None,
+            "p95_ms": float(np.percentile(self.wall_ns, 95)) / 1e6 if count else None,
+            "peak_sampled_rss_mb": self.peak_rss / MB if count else None,
+            "thread_cpu_percent": 100 * self.cpu_ns / total if total else None,
+        }
+
+
 def _predictor_loop(
     db_path,
     alerts_db_path,
@@ -423,6 +457,7 @@ def _predictor_loop(
     alerts,
     alerts_lock,
     errors,
+    profiler,
 ):
     while not stop_event.is_set():
         started = time.monotonic()
@@ -435,8 +470,9 @@ def _predictor_loop(
                     .fillna(0.0)
                 )
                 scaled_array = scaler.transform(raw_df.values)
-                anomaly_score = float(model.decision_function(scaled_array)[0])
-                prediction = int(model.predict(scaled_array)[0])
+                with profiler.measure():
+                    anomaly_score = float(model.decision_function(scaled_array)[0])
+                    prediction = int(model.predict(scaled_array)[0])
                 ready_event.set()
                 if prediction == -1:
                     now = time.time()
@@ -716,6 +752,7 @@ def run_benchmark(args, stop_event=None):
     deadline_monotonic = start_monotonic + args.max_total_seconds
     started_at = _iso(time.time())
     alerts = []
+    profiler = DetectorProfiler()
     alerts_lock = threading.Lock()
     errors = []
     clean_intervals = []
@@ -763,6 +800,7 @@ def run_benchmark(args, stop_event=None):
                     alerts,
                     alerts_lock,
                     errors,
+                    profiler,
                 ),
                 name="benchmark-predictor",
                 daemon=True,
@@ -916,6 +954,7 @@ def run_benchmark(args, stop_event=None):
             ],
             "alerts": alerts,
             "score": score,
+            "detector_overhead": profiler.summary(),
             "thread_errors": errors[-10:],
             "notes": [
                 "Telemetry, alerts and temporary fault files stayed inside a temporary directory that was removed at exit.",
@@ -934,6 +973,7 @@ def run_benchmark(args, stop_event=None):
             f"{false_alarms['clean_seconds']:.1f} s clean time "
             f"({false_alarms['false_alarms_per_hour']} per hour)"
         )
+        print("[benchmark] Detector overhead:", format_overhead(report["detector_overhead"]))
         print(f"[benchmark] reports: {json_path} and {md_path}")
         return 0
 
