@@ -125,6 +125,8 @@ def render_config_dialog():
                         f"Groq model '{model_name.strip()}' was validated successfully."
                     )
         except (OSError, json.JSONDecodeError):
+            # The status file is optional. Keep the settings dialog usable
+            # if validation has not run yet or the file cannot be read.
             pass
 
     st.markdown("<hr style='border-color:#1e293b; margin:16px 0;'>", unsafe_allow_html=True)
