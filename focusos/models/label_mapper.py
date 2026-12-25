@@ -144,7 +144,7 @@ def validate_mapping() -> bool:
     placeholder_check = [n for n in names if n.startswith("Unknown") or n == ""]
     if placeholder_check:
         print(f"[label_mapper] WARNING: Placeholder names found: {placeholder_check}")
-        print(f"  Did you forget to fill in CLUSTER_TO_WORKLOAD?")
+        print("  Did you forget to fill in CLUSTER_TO_WORKLOAD?")
         all_ok = False
 
     if all_ok:

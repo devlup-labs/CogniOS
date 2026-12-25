@@ -10,7 +10,6 @@ import os
 import json
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from config import DB_PATH
 
 # Import the stateless database window function
 from focusos.sliding_window import get_window_from_db

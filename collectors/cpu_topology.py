@@ -6,8 +6,7 @@ identifies heterogeneous (Intel hybrid P/E or ARM big.LITTLE) vs homogeneous arc
 """
 
 import os
-import re
-from typing import Dict, List, Optional, Tuple, NamedTuple
+from typing import Dict, List, Optional
 
 
 class CpuTopologyInfo:

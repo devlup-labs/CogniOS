@@ -1,7 +1,6 @@
 """BlackBox System Flight Recorder View matching CogniOS Stitch design."""
 
 import os
-import time
 import pandas as pd
 import streamlit as st
 import dashboard.data_provider as dp

@@ -1,6 +1,5 @@
 """ featuring raw data to useful data."""
 import sqlite3
-import json
 import os
 from datetime import datetime
 import pandas as pd

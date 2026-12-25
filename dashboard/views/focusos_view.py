@@ -1,13 +1,10 @@
 """FocusOS Resource Engine Dashboard View matching Stitch design specs."""
 
-import os
 import re
-import json
 import time
 import sqlite3
 import streamlit as st
 import dashboard.data_provider as dp
-import psutil
 from config import DB_PATH
 
 try:
@@ -51,10 +48,8 @@ def render():
     evidence_list     = state.get("evidence", []) if state else []
     consecutive_cycles = int(state.get("consecutive_cycles") or 0) if state else 0
     ml_confidence     = float(state.get("ml_confidence") or 0.0) if state else 0.0
-    ml_workload       = str(state.get("ml_workload") or "IDLE") if state else "IDLE"
     live_sys          = dp.get_live_system_metrics()
     sys_cpu           = float(live_sys.get("cpu_pct", 0.0))
-    sys_mem_mb        = float(live_sys.get("memory_used_gb", 0.0) * 1024)
 
     policy_info = get_policy(current_workload)
 
@@ -386,14 +381,12 @@ def render():
         p_active = affinity_data.get("p_active", 8)
         e_active = affinity_data.get("e_active", 8)
         p_cores_set = set(affinity_data.get("p_cores", []))
-        e_cores_set = set(affinity_data.get("e_cores", []))
         per_core = affinity_data.get("per_core_load", [])
         physical_cores = affinity_data.get("physical_cores") or 8
-        arch_type = affinity_data.get("architecture_type") or "HOMOGENEOUS"
         cpu_model = affinity_data.get("model_name") or "Host CPU"
 
         # Live Top Processes table
-        top_procs_html = f"""
+        top_procs_html = """
         <div style='display:flex; justify-content:space-between; font-size:9px; font-weight:700; color:#64748b; text-transform:uppercase; border-bottom:1px solid #1e293b; padding-bottom:4px; margin-bottom:4px;'>
             <span style='width:38%;'>Process (PID)</span>
             <span style='width:12%; text-align:right;'>State</span>

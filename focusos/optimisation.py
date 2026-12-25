@@ -1,18 +1,15 @@
 """Resource Optimization Engine for applying process scheduling policies based on deterministic workload attribution."""
 
 import os
-import sqlite3
 import time
 import sys
-import json
 import resource
 import psutil
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from config import DB_PATH, RULE_SYSTEM_CPU_CONTENTION
 from focusos.rules.process_vocab import is_protected_process, match_process_to_bucket
-from focusos.process_state import save_original, restore_all, restore_process, is_tracked
+from focusos.process_state import save_original, restore_all
 import db
 
 
@@ -138,7 +135,6 @@ def apply_policy(policy_dict: dict, state: dict, conn=None) -> list[dict]:
                 continue
 
             old_nice = proc.nice()
-            new_nice = old_nice
 
             # Check if this process belongs to the active workload evidence
             target_pids = set(state.get("target_pids", []))
@@ -148,7 +144,6 @@ def apply_policy(policy_dict: dict, state: dict, conn=None) -> list[dict]:
             )
 
             if is_target and target_nice != 0 and target_nice >= min_nice and old_nice >= min_nice:
-                new_nice = target_nice
                 # Save initial scheduling state before modification
                 save_original(proc, workload)
                 try:
@@ -185,7 +180,6 @@ def apply_policy(policy_dict: dict, state: dict, conn=None) -> list[dict]:
                     })
 
             elif not is_target and bg_nice != 0 and old_nice < bg_nice and old_nice >= min_nice:
-                new_nice = bg_nice
                 # Save initial scheduling state before modification
                 save_original(proc, workload)
                 try:
