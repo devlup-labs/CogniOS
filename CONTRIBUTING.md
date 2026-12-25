@@ -177,7 +177,7 @@ knowledge. The maintainer makes the final decision on the level.
 | `module: collectors` / `focusos` / `os-doctor` / `blackbox` / `dashboard` / `installer` / `ci-docs` | Area of the code |
 | `type: bug` / `type: feature` / `type: docs` / `type: test` / `type: refactor` / `type: security` | Kind of change |
 | `status: needs triage` / `status: approved` / `status: in progress` / `status: blocked` | Where the issue stands |
-| `SWoC` | Counts for Social Winter of Code; the maintainer adds it (and the level) before merge |
+| `SWoC27` | Counts for Social Winter of Code 2027; the maintainer adds it (and the level) before merge |
 
 Program points, if any, follow the program's own rules; the maintainer applies the
 labels, so please don't ask for label changes on your own PR.
