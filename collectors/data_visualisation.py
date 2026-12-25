@@ -1,9 +1,19 @@
 import os
-import pandas as pd
-from sklearn.preprocessing import StandardScaler
-from sklearn.metrics import silhouette_score
-import umap
+import sys
 
+import pandas as pd
+from sklearn.metrics import silhouette_score
+from sklearn.preprocessing import StandardScaler
+
+try:
+    import umap
+except ImportError:
+    print(
+        "Optional research dependencies (umap-learn, matplotlib, seaborn) are required for this script.\n"
+        'Install them with: pip install -e ".[research]" (or: uv sync --extra research)',
+        file=sys.stderr,
+    )
+    sys.exit(1)
 script_dir = os.path.dirname(os.path.abspath(__file__))
 csv_path = os.path.join(script_dir, "focusos_training_data_v5.csv")
 df = pd.read_csv(csv_path)
