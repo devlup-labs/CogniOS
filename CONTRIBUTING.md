@@ -147,9 +147,10 @@ Contributors cannot assign themselves on GitHub, so assignment works through com
    assigned. PRs are reviewed as they come in, but merged only on or after
    **1 January 2027**, so they count for SWoC.
 9. **Rules are enforced strictly.** Not following this guide (for example
-   skipping the star/fork, trimming the PR template, or ticking boxes that
-   aren't true), or undoing a requirement later, means the PR will not be
-   merged, or its `SWoC27` and level labels are removed so it doesn't count
+   opening a PR before being assigned, skipping the star/fork, deleting parts
+   of the PR template, ticking checklist items you didn't do, not linking the
+   issue with `Closes #N`, or not disclosing AI use), or undoing a requirement
+   later, means the PR will not be merged, or its `SWoC27` and level labels are removed so it doesn't count
    for points. Repeated violations can also lead to being unassigned from
    your issues.
 
