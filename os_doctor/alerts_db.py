@@ -39,6 +39,8 @@ def create_connection(db_path=ALERTS_DB_PATH):
 def init_alerts_db(conn=None):
     """
     Initializes alerts table matching OS Doctor specifications.
+    A supplied connection stays open. Otherwise this function opens its own
+    connection and closes it even if initialization fails.
     """
     should_close = conn is None
     if should_close:
