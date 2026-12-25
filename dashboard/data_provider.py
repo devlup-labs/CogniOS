@@ -1399,7 +1399,13 @@ def get_forensic_event_chain(scrub_minutes=0):
                     "color": color,
                     "type": ev_type,
                     "msg": ev.get('detail', 'Anomaly event detected'),
-                    "severity": sev
+                    "detail": ev.get('detail', 'Anomaly event detected'),
+                    "severity": sev,
+                    "timestamp": ev.get('timestamp'),
+                    "end_timestamp": ev.get('end_timestamp'),
+                    "duration_sec": ev.get('duration_sec'),
+                    "peak": ev.get('peak'),
+                    "top_processes": ev.get('top_processes'),
                 })
             if events:
                 return events
