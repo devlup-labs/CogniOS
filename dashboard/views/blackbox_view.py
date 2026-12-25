@@ -607,32 +607,33 @@ def render():
 
         if event_chain and len(event_chain) > 0:
             ai_summary_text = st.session_state.get("ai_postmortem") or None
-            for idx, ev in enumerate(event_chain):
-                badge_color = ev.get('color', '#f59e0b')
-                badge_level = ev.get('level', 'WARN')
-                ev_time = ev.get('time', '??:??')
-                ev_msg = ev.get('msg', '')
-                ev_col, btn_col = st.columns([5.0, 1.2], vertical_alignment="center")
-                with ev_col:
-                    st.html(
-                        f'<div style="display:flex; align-items:center; gap:14px; padding:10px 16px; '
-                        f'background:#101725; border-radius:8px; margin-bottom:8px; border-left:3px solid {badge_color}; '
-                        f'font-family:\'JetBrains Mono\', monospace; font-size:13px; box-shadow:0 2px 8px rgba(0,0,0,0.2);">'
-                        f'<span style="color:#64748b; font-weight:600; min-width:65px;">{ev_time}</span>'
-                        f'<span style="color:{badge_color}; font-weight:700; min-width:48px;">{badge_level}:</span>'
-                        f'<span style="color:#e2e8f0; flex-grow:1;">{ev_msg}</span>'
-                        f'</div>'
-                    )
-                with btn_col:
-                    md_report = format_incident_markdown(ev, ai_summary=ai_summary_text)
-                    st.download_button(
-                        "Export report",
-                        data=md_report,
-                        file_name=report_filename(ev),
-                        mime="text/markdown",
-                        key=f"bb_export_{idx}_{ev.get('type', 'incident')}_{ev.get('timestamp', ev_time)}",
-                        use_container_width=True,
-                    )
+            with st.container(height=320, border=False):
+                for idx, ev in enumerate(event_chain):
+                    badge_color = ev.get('color', '#f59e0b')
+                    badge_level = ev.get('level', 'WARN')
+                    ev_time = ev.get('time', '??:??')
+                    ev_msg = ev.get('msg', '')
+                    ev_col, btn_col = st.columns([5.0, 1.2], vertical_alignment="center")
+                    with ev_col:
+                        st.html(
+                            f'<div style="display:flex; align-items:center; gap:14px; padding:10px 16px; '
+                            f'background:#101725; border-radius:8px; margin-bottom:8px; border-left:3px solid {badge_color}; '
+                            f'font-family:\'JetBrains Mono\', monospace; font-size:13px; box-shadow:0 2px 8px rgba(0,0,0,0.2);">'
+                            f'<span style="color:#64748b; font-weight:600; min-width:65px;">{ev_time}</span>'
+                            f'<span style="color:{badge_color}; font-weight:700; min-width:48px;">{badge_level}:</span>'
+                            f'<span style="color:#e2e8f0; flex-grow:1;">{ev_msg}</span>'
+                            f'</div>'
+                        )
+                    with btn_col:
+                        md_report = format_incident_markdown(ev, ai_summary=ai_summary_text)
+                        st.download_button(
+                            "Export report",
+                            data=md_report,
+                            file_name=report_filename(ev),
+                            mime="text/markdown",
+                            key=f"bb_export_{idx}_{ev.get('type', 'incident')}_{ev.get('timestamp', ev_time)}",
+                            use_container_width=True,
+                        )
         else:
             st.html(
                 '<div style="padding:16px 20px; background:rgba(0, 245, 196, 0.04); border:1px solid rgba(0, 245, 196, 0.2); '
