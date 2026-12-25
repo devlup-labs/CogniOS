@@ -20,6 +20,7 @@ import signal
 import sqlite3
 import shutil
 import subprocess
+from contextlib import closing
 from datetime import datetime, timezone
 import pandas as pd
 import psutil

@@ -1481,6 +1481,7 @@ def main():
 
     if curr == "overview":
         system_overview.render()
+        system_overview.render_usage_profile()
     elif curr == "os_doctor":
         os_doctor_view.render()
     elif curr == "focusos":

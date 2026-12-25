@@ -222,6 +222,18 @@ def create_connection(db_path):
             except sqlite3.OperationalError:
                 pass
 
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS usage_profile (
+            weekday INTEGER NOT NULL, hour INTEGER NOT NULL, metric TEXT NOT NULL,
+            mean REAL NOT NULL, std REAL NOT NULL, samples INTEGER NOT NULL,
+            PRIMARY KEY (weekday, hour, metric)
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS usage_checkpoint (
+            id INTEGER PRIMARY KEY CHECK (id = 1), last_id INTEGER NOT NULL
+        )
+    """)
     conn.commit()
     return conn
 

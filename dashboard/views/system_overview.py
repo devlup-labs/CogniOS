@@ -302,3 +302,36 @@ def render():
                 )
 
         st.html("</div>")
+
+
+
+@st.fragment(run_every=300)
+def render_usage_profile():
+    st.subheader("Your usual week")
+    metrics = {"CPU": "cpu_percent", "Memory": "mem_percent", "I/O pressure": "psi_io"}
+    label = st.radio("Metric", list(metrics), horizontal=True, key="weekly_metric")
+    rows = dp.get_usage_profile(metrics[label])
+    if not rows:
+        st.info("No samples yet for this metric. The profile updates hourly.")
+        return
+
+    means = [[None] * 24 for _ in range(7)]
+    details = [[None] * 24 for _ in range(7)]
+    for day, hour, mean, std, samples in rows:
+        means[day][hour] = mean
+        details[day][hour] = [std, samples]
+
+    chart = go.Figure(go.Heatmap(
+        x=[f"{hour:02}:00" for hour in range(24)],
+        y=["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+        z=means, customdata=details, zmin=0, zmax=100, colorscale="Viridis",
+        colorbar={"title": "%"}, hoverongaps=False, xgap=2, ygap=2,
+        hovertemplate=(
+            "%{y} %{x}<br>Mean %{z:.2f}%<br>Std dev %{customdata[0]:.2f} pp"
+            "<br>%{customdata[1]} samples<extra></extra>"
+        ),
+    ))
+    chart.update_yaxes(autorange="reversed")
+    chart.update_layout(height=330, margin=dict(l=0, r=0, t=10, b=0))
+    st.plotly_chart(chart, width="stretch")
+    st.caption("Local time. Blank hours have no samples.")
