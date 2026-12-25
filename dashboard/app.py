@@ -4,6 +4,7 @@ import os
 import sys
 import signal
 import subprocess
+import json
 
 # Ensure workspace root is in sys.path to import check_requirements
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -111,6 +112,20 @@ def render_config_dialog():
         st.subheader("AI Explainability & Groq LLM API")
         model_name = st.text_input("Groq LLM Model", value=str(getattr(config, "GROQ_MODEL", "qwen/qwen3.8-27b")), help="e.g. qwen/qwen3.8-27b, llama-3.3-70b-versatile, mixtral-8x7b-32768")
         api_key = st.text_input("Groq API Key", value=str(getattr(config, "GROQ_API_KEY", "")), type="password", help="Enter your Groq API key (starts with gsk_...)")
+        # Display the latest Groq model validation result.
+        try:
+            with open(config.GROQ_MODEL_STATUS_PATH, "r") as status_file:
+                groq_status = json.load(status_file)
+
+            if groq_status.get("model") == model_name.strip():
+                if groq_status.get("warning"):
+                    st.warning(groq_status["warning"])
+                elif groq_status.get("valid") is True:
+                    st.success(
+                        f"Groq model '{model_name.strip()}' was validated successfully."
+                    )
+        except (OSError, json.JSONDecodeError):
+            pass
 
     st.markdown("<hr style='border-color:#1e293b; margin:16px 0;'>", unsafe_allow_html=True)
     c_save, c_cancel = st.columns(2)

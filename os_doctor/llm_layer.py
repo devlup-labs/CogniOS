@@ -403,6 +403,79 @@ def call_llm(user_prompt: str, retries: int = 2) -> Optional[str]:
 # Alias for backward compatibility
 call_gemma = call_llm
 
+def validate_groq_model() -> Optional[str]:
+    """Check whether the configured Groq model is available.
+
+    Returns a warning message when validation fails, otherwise None.
+    Saves the result for the dashboard to display.
+    """
+    def save_status(valid, warning=None):
+        status = {
+            "model": configured_model,
+            "valid": valid,
+            "warning": warning,
+        }
+        try:
+            with open(config.GROQ_MODEL_STATUS_PATH, "w") as status_file:
+                json.dump(status, status_file)
+        except OSError as exc:
+            print(f"[llm_layer] Could not save Groq validation status: {exc}")
+
+    effective_groq_key = (
+        os.environ.get("GROQ_API_KEY")
+        or getattr(config, "GROQ_API_KEY", "")
+    )
+
+    configured_model = (
+        os.environ.get("GROQ_MODEL")
+        or getattr(config, "GROQ_MODEL", "llama-3.3-70b-versatile")
+    )
+
+    # Skip validation when no API key is configured.
+    if (
+        not effective_groq_key
+        or effective_groq_key == "your_groq_api_key_here"
+    ):
+        save_status(None)
+        return None
+
+    if Groq is None:
+        warning = "Groq SDK is not installed. Install it to validate the configured model."
+        print(f"[llm_layer] WARNING: {warning}")
+        save_status(False, warning)
+        return warning
+
+    try:
+        client = Groq(api_key=effective_groq_key, timeout=15.0)
+        available_models = client.models.list()
+        model_ids = {model.id for model in available_models.data}
+
+        if configured_model not in model_ids:
+            warning = (
+                f"Configured Groq model '{configured_model}' "
+                "is not available for this account. "
+                "Please check the model name in AI settings."
+            )
+            print(f"[llm_layer] WARNING: {warning}")
+            save_status(False, warning)
+            return warning
+
+        print(
+            f"[llm_layer] Groq model '{configured_model}' "
+            "validated successfully."
+        )
+        save_status(True)
+        return None
+
+    except Exception as exc:
+        warning = (
+            f"Could not validate Groq model '{configured_model}': {exc}"
+        )
+        print(f"[llm_layer] WARNING: {warning}")
+        save_status(False, warning)
+        return warning
+
+
 
 def parse_llm_response(raw_text: Optional[str]) -> dict:
     if not raw_text or not raw_text.strip():
@@ -612,6 +685,8 @@ def run_llm_daemon(poll_interval=POLL_INTERVAL_S):
     conn = create_connection(ALERTS_DB_PATH)
     init_alerts_db(conn)
     init_diagnoses_table(conn)
+
+    validate_groq_model()
 
     print("[llm_layer] Listening for new alerts...")
     try:

@@ -104,6 +104,7 @@ ANOMALY_CHECK_INTERVAL_SEC = 120  # Isolation Forest check cadence
 
 # User-editable configuration overrides from dashboard UI
 CONFIG_OVERRIDES_PATH = os.path.join(BASE_DIR, "config_overrides.json")
+GROQ_MODEL_STATUS_PATH = os.path.join(BASE_DIR, "groq_model_status.json")
 
 def load_config_overrides():
     if os.path.exists(CONFIG_OVERRIDES_PATH):
