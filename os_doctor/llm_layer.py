@@ -19,6 +19,7 @@ except ImportError:
 
 from os_doctor.alerts_db import create_connection, ensure_wal_mode, init_alerts_db
 import config
+from utils.llm_privacy import redact_messages, restore_names
 from config import ALERTS_DB_PATH, ALERTS_TABLE_NAME
 
 from dotenv import load_dotenv
@@ -240,7 +241,7 @@ def _fingerprint(top_process: Optional[dict], anomaly_score: Optional[float]) ->
     noise between ticks doesn't count as a brand-new anomaly."""
     name = top_process.get("name") if top_process else "system"
     rounded_score = round((anomaly_score or 0.0), 1)
-    raw = f"{name}:{rounded_score}"
+    raw = f"{config.LLM_PRIVACY_MODE}:{name}:{rounded_score}"
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
@@ -297,10 +298,16 @@ import requests
 
 OLLAMA_URL = "http://localhost:11434/api/generate"
 
-def call_llm(user_prompt: str, retries: int = 2) -> Optional[str]:
+def call_llm(user_prompt: str, retries: int = 2, *, system_prompt=SYSTEM_PROMPT, providers=None) -> Optional[str]:
     """
     Calls Groq API as primary engine, with fallback models and optional Gemini/Ollama.
     """
+    if providers is None:
+        providers = []
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": user_prompt},
+    ]
     # 1. Primary: Groq API
     effective_groq_key = (
         os.environ.get("GROQ_API_KEY")
@@ -318,14 +325,12 @@ def call_llm(user_prompt: str, retries: int = 2) -> Optional[str]:
 
         try:
             client = Groq(api_key=effective_groq_key, timeout=15.0)
+            providers.append("Groq")
             for m in models_to_try:
                 try:
                     completion = client.chat.completions.create(
                         model=m,
-                        messages=[
-                            {"role": "system", "content": SYSTEM_PROMPT},
-                            {"role": "user", "content": user_prompt},
-                        ],
+                        messages=messages,
                         temperature=0.2,
                         max_tokens=300,
                         response_format={"type": "json_object"},
@@ -339,10 +344,7 @@ def call_llm(user_prompt: str, retries: int = 2) -> Optional[str]:
                         try:
                             completion = client.chat.completions.create(
                                 model=m,
-                                messages=[
-                                    {"role": "system", "content": SYSTEM_PROMPT},
-                                    {"role": "user", "content": user_prompt},
-                                ],
+                                messages=messages,
                                 temperature=0.2,
                                 max_tokens=300,
                             )
@@ -365,11 +367,13 @@ def call_llm(user_prompt: str, retries: int = 2) -> Optional[str]:
                     api_key=GEMMA_API_KEY,
                     http_options=types.HttpOptions(timeout=REQUEST_TIMEOUT_MS),
                 )
+                if "Gemini" not in providers:
+                    providers.append("Gemini")
                 response = client.models.generate_content(
                     model=GEMMA_MODEL,
                     contents=user_prompt,
                     config=types.GenerateContentConfig(
-                        system_instruction=SYSTEM_PROMPT,
+                        system_instruction=system_prompt,
                         response_mime_type="application/json",
                         temperature=0.2,
                         max_output_tokens=200,
@@ -385,11 +389,12 @@ def call_llm(user_prompt: str, retries: int = 2) -> Optional[str]:
     try:
         payload = {
             "model": "gemma2:2b",
-            "system": SYSTEM_PROMPT,
+            "system": system_prompt,
             "prompt": user_prompt,
             "stream": False,
             "options": {"temperature": 0.2},
         }
+        providers.append("Ollama")
         resp = requests.post(OLLAMA_URL, json=payload, timeout=5)
         if resp.status_code == 200:
             text = resp.json().get("response", "")
@@ -480,6 +485,7 @@ def init_diagnoses_table(conn):
             severity          TEXT,
             suggested_action  TEXT,
             confidence        REAL,
+            prompt_json       TEXT,
             created_at        TEXT DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (alert_id) REFERENCES {ALERTS_TABLE_NAME}(id)
         )
@@ -487,7 +493,7 @@ def init_diagnoses_table(conn):
     cursor = conn.cursor()
     cursor.execute(f"PRAGMA table_info({DIAGNOSES_TABLE_NAME})")
     cols = {row[1] for row in cursor.fetchall()}
-    for col, col_type in [("issue", "TEXT"), ("cause", "TEXT"), ("severity", "TEXT"),
+    for col, col_type in [("prompt_json", "TEXT"), ("issue", "TEXT"), ("cause", "TEXT"), ("severity", "TEXT"),
                           ("suggested_action", "TEXT"), ("confidence", "REAL"),
                           ("created_at", "TEXT DEFAULT CURRENT_TIMESTAMP")]:
         if col not in cols:
@@ -504,8 +510,8 @@ _last_doctor_alert_time = 0.0
 def write_diagnosis(conn, alert_id, diagnosis):
     conn.execute(
         f"""INSERT INTO {DIAGNOSES_TABLE_NAME}
-            (alert_id, issue, cause, severity, suggested_action, confidence)
-            VALUES (?, ?, ?, ?, ?, ?)""",
+            (alert_id, issue, cause, severity, suggested_action, confidence, prompt_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?)""",
         (
             alert_id,
             diagnosis.get("issue"),
@@ -513,6 +519,7 @@ def write_diagnosis(conn, alert_id, diagnosis):
             diagnosis.get("severity"),
             diagnosis.get("suggested_action"),
             diagnosis.get("confidence"),
+            diagnosis.get("prompt_json"),
         ),
     )
     conn.commit()
@@ -582,13 +589,27 @@ def process_alert(conn, alert_id, metadata_json, data_json):
         print(f"[llm_layer] alert {alert_id}: reusing recent explanation (cooldown active)")
         llm_fields = cached_fields
     else:
-        prompt = build_prompt(top_process, top_metrics)
-        raw_response = call_gemma(prompt)
+        messages, aliases = redact_messages([
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": build_prompt(top_process, top_metrics)},
+        ], [top_process["name"]] if top_process else [])
+        providers = []
+        raw_response = call_gemma(
+            messages[1]["content"], system_prompt=messages[0]["content"], providers=providers
+        )
         if raw_response is None:
             # No LLM reachable: explain from the measured values instead.
             llm_fields = build_rule_based_explanation(issue, top_process, top_metrics)
         else:
             llm_fields = parse_llm_response(raw_response)
+            for field in ("cause", "suggested_action"):
+                llm_fields[field] = restore_names(llm_fields.get(field), aliases)
+        # Keep the original request with a cached explanation, never its alias map.
+        llm_fields["prompt"] = {
+            "providers": providers,
+            "messages": messages if providers else [],
+            "local_fallback": raw_response is None,
+        }
         if raw_response is not None:
             # Only cache genuine successes — a failed call shouldn't be
             # "remembered" as the explanation for the whole cooldown window;
@@ -597,6 +618,7 @@ def process_alert(conn, alert_id, metadata_json, data_json):
 
     diagnosis = {
         "issue": issue,
+        "prompt_json": json.dumps({**llm_fields["prompt"], "cached": cached_fields is not None}),
         "cause": llm_fields.get("cause"),
         "severity": severity,
         "suggested_action": llm_fields.get("suggested_action"),

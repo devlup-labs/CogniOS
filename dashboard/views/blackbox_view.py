@@ -524,11 +524,14 @@ def render():
             if "bb_chat_history" not in st.session_state:
                 st.session_state["bb_chat_history"] = []
 
+            sent_messages = st.session_state.setdefault("bb_sent_messages", [])
+            known_names = st.session_state.setdefault("bb_known_names", set())
+
             # Generate initial AI postmortem
             if not st.session_state["ai_postmortem"]:
                 with st.spinner("Analyzing telemetry..."):
                     st.session_state["ai_postmortem"] = dp.get_ai_post_mortem(
-                        scrub_minutes=scrub_val
+                        scrub_minutes=scrub_val, sent_messages=sent_messages, known_names=known_names
                     )
 
             # Display current AI response
@@ -545,6 +548,13 @@ def render():
                 </div>
             """)
 
+            with st.expander("What was sent?"):
+                if sent_messages:
+                    st.caption("Groq request messages. A failed request can still yield a local answer.")
+                    st.json(sent_messages)
+                else:
+                    st.caption("No provider request for this answer.")
+
             # Run AI query with session-specific conversation history
             def _run_ai_query(query_text):
                 with st.spinner("Querying AI..."):
@@ -552,7 +562,9 @@ def render():
                         response = dp.get_ai_post_mortem(
                             query_text,
                             scrub_minutes=scrub_val,
-                            history=st.session_state["bb_chat_history"]
+                            history=st.session_state["bb_chat_history"],
+                            sent_messages=sent_messages,
+                            known_names=known_names,
                         )
                         st.session_state["ai_postmortem"] = response
                     except Exception as exc:
@@ -562,6 +574,8 @@ def render():
             if st.button("Clear Conversation", key="bb_clear_chat"):
                 st.session_state["bb_chat_history"] = []
                 st.session_state["ai_postmortem"] = ""
+                sent_messages.clear()
+                known_names.clear()
                 st.rerun(scope="fragment")
 
             # Query input form
