@@ -1,12 +1,37 @@
 """Isolation Forest anomaly prediction for OS Doctor — workload-aware."""
-import joblib
-import time
+import logging
 import os
-import pandas as pd
+import sqlite3
+import time
 
-from os_doctor.alerts_db import write_to_alerts_table
+import joblib
+import pandas as pd
+import sklearn
+
+from os_doctor.alerts_db import save_model_status, write_to_alerts_table
+from os_doctor.model_versions import training_version
 from os_doctor.featuring import get_inference_payload_predict, ML_FEATURES, scale_features
-from config import DB_PATH, WORKLOADS, OS_DOCTOR_MODELS_DIR
+from config import DB_PATH, WORKLOADS
+
+logger = logging.getLogger(__name__)
+
+
+class ModelLoadError(RuntimeError):
+    """A saved model or scaler could not be deserialized."""
+
+
+def _load_asset(path, workload):
+    try:
+        return joblib.load(path)
+    except Exception as exc:
+        # joblib can raise different exceptions depending on the pickled estimator.
+        name = workload["name"]
+        version = training_version(workload["model_path"], name)
+        raise ModelLoadError(
+            f"Could not load {os.path.basename(path)} for {name} "
+            f"(trained with scikit-learn {version}, installed {sklearn.__version__}). "
+            f"Retrain with python -m os_doctor.i_forest_train --workload {name}"
+        ) from exc
 
 
 def _load_workload_assets(workload_id):
@@ -26,6 +51,8 @@ def _load_workload_assets(workload_id):
     ------
     FileNotFoundError
         If the model or scaler has not been trained yet.
+    ModelLoadError
+        If either file could not be deserialized.
     """
     if workload_id not in WORKLOADS:
         raise ValueError(f"Unknown workload_id {workload_id}. Must be 0-3.")
@@ -46,8 +73,8 @@ def _load_workload_assets(workload_id):
             "Run training first."
         )
 
-    model = joblib.load(model_path)
-    scaler = joblib.load(scaler_path)
+    model = _load_asset(model_path, workload)
+    scaler = _load_asset(scaler_path, workload)
     return model, scaler, name
 
 
@@ -73,6 +100,34 @@ def _get_default_workload_id():
     return 2, 0.85
 
 
+def _load_models():
+    # Pre-load all available workload models so switching is instant.
+    models = {}
+    failures = []
+    for wid, workload in WORKLOADS.items():
+        try:
+            model, scaler, name = _load_workload_assets(wid)
+            models[wid] = {"model": model, "scaler": scaler, "name": name}
+            print(f"[predict] Loaded model for workload '{name}'")
+        except FileNotFoundError as exc:
+            # Idle is optional and isn't shipped with the other baselines.
+            name = workload["name"]
+            if name == "idle" and not any(os.path.exists(workload[k]) for k in ("model_path", "scaler_path")):
+                continue
+            message = f"{exc} Run python -m os_doctor.i_forest_train --workload {name}"
+            failures.append(message)
+            logger.warning("%s", message)
+        except ModelLoadError as exc:
+            failures.append(str(exc))
+            logger.exception("%s", exc)
+
+    try:
+        save_model_status(len(models), failures)
+    except sqlite3.Error:
+        logger.exception("Could not save OS Doctor model status")
+    return models
+
+
 def flag_anomaly(get_workload_id=None):
     """
     Continuously predict anomalies using the workload-specific baseline.
@@ -87,18 +142,9 @@ def flag_anomaly(get_workload_id=None):
     if get_workload_id is None:
         get_workload_id = _get_default_workload_id
 
-    # Pre-load all available workload models so switching is instant.
-    models = {}
-    for wid in WORKLOADS:
-        try:
-            model, scaler, name = _load_workload_assets(wid)
-            models[wid] = {"model": model, "scaler": scaler, "name": name}
-            print(f"[predict] Loaded model for workload '{name}'")
-        except FileNotFoundError as e:
-            print(f"[predict] {e}")
-
+    models = _load_models()
     if not models:
-        print("[predict] No trained models found. Cannot start prediction.")
+        logger.error("No models loaded. Anomaly detection is unavailable.")
         return
 
     print(f"[predict] Anomaly detection started. {len(models)} workload model(s) loaded.")
