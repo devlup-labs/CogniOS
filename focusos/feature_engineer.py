@@ -41,6 +41,24 @@ FEATURE_COLUMNS = [
     "compiler_active",
 ]
 
+# layer1_sys columns behind the PSI and thread features. extract_features falls back to a
+# default when a column is missing, so tests/test_feature_engineer.py checks these names.
+PSI_SOURCE_COLUMNS = {
+    "psi_cpu_some": "cpu_psi_some_avg10",
+    "psi_mem_some": "memory_psi_some_avg10",
+    "psi_io_some": "io_psi_some_avg10",
+}
+THREAD_SOURCE_COLUMN = "num_threads"
+
+
+def _recorded_mean(df: pd.DataFrame, column: str):
+    """Mean of the recorded values in a column, or None if it is missing or has none."""
+    if column not in df.columns:
+        return None
+    # Old rows can hold NULL, or num_threads as JSON text; both are skipped
+    values = pd.to_numeric(df[column], errors="coerce").dropna()
+    return float(values.mean()) if not values.empty else None
+
 
 def extract_features(df: pd.DataFrame):
     """
@@ -104,9 +122,12 @@ def extract_features(df: pd.DataFrame):
         else:
             disk_io_mean = 0.0
 
-        # 12-13. Process & Thread counts
+        # 12-13. Process count (total_processes) and threads per core (num_threads, summed over processes)
         process_count_mean = float(df["total_processes"].mean()) if "total_processes" in df.columns else 400.0
-        thread_count_mean = float(process_count_mean * 2.5 / cpu_cores)
+        threads = _recorded_mean(df, THREAD_SOURCE_COLUMN)
+        if threads is None:
+            threads = process_count_mean * 2.5  # estimate for old databases without num_threads
+        thread_count_mean = float(threads / cpu_cores)
 
         # 14. Load average per core
         if "load_avg_1" in df.columns and not df["load_avg_1"].isna().all():
@@ -131,10 +152,8 @@ def extract_features(df: pd.DataFrame):
         else:
             cpu_user_system_ratio = 10.0
 
-        # 17-19. Linux Pressure Stall Information (PSI)
-        psi_cpu_some = float(df["psi_metrics_cpu"].mean()) if ("psi_metrics_cpu" in df.columns and not df["psi_metrics_cpu"].isna().all()) else 0.0
-        psi_mem_some = float(df["psi_metrics_mem"].mean()) if ("psi_metrics_mem" in df.columns and not df["psi_metrics_mem"].isna().all()) else 0.0
-        psi_io_some = float(df["psi_metrics_io"].mean()) if ("psi_metrics_io" in df.columns and not df["psi_metrics_io"].isna().all()) else 0.0
+        # 17-19. Linux Pressure Stall Information (PSI), "some" avg10; see PSI_SOURCE_COLUMNS
+        psi = {name: _recorded_mean(df, column) or 0.0 for name, column in PSI_SOURCE_COLUMNS.items()}
 
         # 20-22. Process detection binary indicators
         process_col = df["process_data"].fillna("").astype(str).str.lower() if "process_data" in df.columns else pd.Series([""])
@@ -218,9 +237,9 @@ def extract_features(df: pd.DataFrame):
             "load_avg": load_avg,
             "ctx_switches_per_core": ctx_switches,
             "cpu_user_system_ratio": cpu_user_system_ratio,
-            "psi_cpu_some": psi_cpu_some,
-            "psi_mem_some": psi_mem_some,
-            "psi_io_some": psi_io_some,
+            "psi_cpu_some": psi["psi_cpu_some"],
+            "psi_mem_some": psi["psi_mem_some"],
+            "psi_io_some": psi["psi_io_some"],
             "vscode_active": vscode_active,
             "browser_active": browser_active,
             "compiler_active": compiler_active,

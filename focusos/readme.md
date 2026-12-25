@@ -448,6 +448,17 @@ FocusOS reads from the shared CogniOS Telemetry Collector. Below are the signals
 ]
 ```
 
+The PSI and thread features are read from these `layer1_sys` columns, averaged over the window:
+
+| Feature | Source column | If nothing was recorded |
+|---------|---------------|-------------------------|
+| `psi_cpu_some` | `cpu_psi_some_avg10` | `0.0` |
+| `psi_mem_some` | `memory_psi_some_avg10` | `0.0` |
+| `psi_io_some` | `io_psi_some_avg10` | `0.0` |
+| `thread_count_mean` | `num_threads` (all processes), divided by the number of CPU cores | estimated as `total_processes * 2.5 / cores` |
+
+`memory_psi_some_avg10` is a newer column. Existing databases get it automatically, and it is NULL in rows recorded before it was added; those rows are left out of the average.
+
 ---
 
 ## 6. Additional Information
