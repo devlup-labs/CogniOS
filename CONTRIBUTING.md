@@ -135,14 +135,17 @@ Contributors cannot assign themselves on GitHub, so assignment works through com
    assigned to someone else, or with no issue at all, may be closed. Typos and
    one-line doc fixes are the exception.
 5. **Up to 3 issues at a time.** You may hold at most **3 open assigned issues**
-   (only one of them `level: hard`). Once the PR for one of them is merged, or you
-   release it, you can ask for another.
+   (only one of them `level: hard`). Once the PR for one of them is merged or
+   approved, or you release it, you can ask for another.
 6. **Keep it moving.** If there is no PR or update within **7 days** of
    assignment, the maintainer may unassign the issue and give it to someone else.
    Busy? Just comment and say so; that's fine.
 7. **Something missing?** Open an issue using a template (bug, feature, docs)
    and wait for a maintainer to label it `status: approved` before starting
    work on new features. Good ideas can earn more points, see below.
+8. **SWoC timing.** You can start working and open your PR as soon as you're
+   assigned. PRs are reviewed as they come in, but merged only on or after
+   **1 January 2027**, so they count for SWoC.
 
 ## Earn more points with your own ideas
 
