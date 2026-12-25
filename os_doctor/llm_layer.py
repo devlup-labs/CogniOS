@@ -3,7 +3,7 @@ import json
 import time
 import hashlib
 import sqlite3
-from typing import Any, Dict, Optional
+from typing import Dict, Optional
 
 try:
     from groq import Groq
@@ -25,11 +25,11 @@ from dotenv import load_dotenv
 load_dotenv()
 
 try:
-    from notifier import notify, notify_critical
+    from notifier import notify_critical
 except ImportError:
     import sys
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    from notifier import notify, notify_critical
+    from notifier import notify_critical
 
 # ---------------------------------------------------------------------------
 # Config

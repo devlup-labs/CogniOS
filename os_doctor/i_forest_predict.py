@@ -5,8 +5,8 @@ import os
 import pandas as pd
 
 from os_doctor.alerts_db import write_to_alerts_table
-from os_doctor.featuring import get_inference_payload_predict, ML_FEATURES, scale_features
-from config import DB_PATH, WORKLOADS, OS_DOCTOR_MODELS_DIR
+from os_doctor.featuring import get_inference_payload_predict, ML_FEATURES
+from config import DB_PATH, WORKLOADS
 
 
 def _load_workload_assets(workload_id):

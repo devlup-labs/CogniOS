@@ -3,7 +3,6 @@
 import streamlit as st
 import plotly.graph_objects as go
 import dashboard.data_provider as dp
-import config
 
 
 @st.fragment(run_every=2)

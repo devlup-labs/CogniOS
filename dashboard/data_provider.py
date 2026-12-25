@@ -16,7 +16,6 @@ import math
 import random
 import html
 import re
-import signal
 import sqlite3
 import shutil
 import subprocess
@@ -43,7 +42,7 @@ if not os.path.isabs(ALERTS_DB_PATH):
 SIMULATION_STATE_PATH = os.path.join(BASE_DIR, "simulation_state.json")
 
 # Subsystem Imports with Safe Fallbacks
-from blackbox.recorder import get_blackbox_conn, get_window_rows
+from blackbox.recorder import get_blackbox_conn
 try:
     from blackbox.replay import replay, build_llm_context
 except ImportError:
@@ -65,13 +64,13 @@ except ImportError:
 from blackbox.nl_query import ask_groq, query_telemetry
 
 try:
-    from focusos.optimisation import get_cores, get_active_network_interface
+    from focusos.optimisation import get_active_network_interface
     HAS_FOCUSOS = True
 except Exception:
     HAS_FOCUSOS = False
 
 from collectors.system_cpu import sample_system_cpu, get_cpu_monitor
-from collectors.process_monitor import sample_top_processes, get_process_monitor
+from collectors.process_monitor import sample_top_processes
 
 
 # =====================================================================

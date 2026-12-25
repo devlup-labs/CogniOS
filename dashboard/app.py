@@ -2,8 +2,6 @@
 # Force Streamlit Hot-Reload
 import os
 import sys
-import signal
-import subprocess
 
 # Ensure workspace root is in sys.path to import check_requirements
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -51,7 +49,6 @@ if not st.session_state.get("_cognios_dependencies_verified", False):
     st.stop()
 
 
-import psutil
 
 try:
     from streamlit_autorefresh import st_autorefresh

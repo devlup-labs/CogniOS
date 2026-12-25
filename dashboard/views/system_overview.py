@@ -22,7 +22,6 @@ def render():
     net_in = float(metrics.get('net_in_mb', 0.0))
     net_out = float(metrics.get('net_out_mb', 0.0))
     total_net = round(net_in + net_out, 2)
-    iface = metrics.get('net_interface', 'eth0')
     total_procs = metrics.get('total_procs', len(psutil.pids()))
     cores_count = psutil.cpu_count(logical=True) or 8
 

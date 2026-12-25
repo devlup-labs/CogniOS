@@ -4,7 +4,7 @@ import unittest
 import psutil
 
 from focusos.rules.process_vocab import match_process_to_bucket, is_protected_process
-from focusos.attribution import compute_cpu_attribution, compute_ram_attribution, compute_workload_score
+from focusos.attribution import compute_cpu_attribution, compute_ram_attribution
 from focusos.rules.rule_engine import evaluate
 from focusos.state_manager import WorkloadStateManager, WorkloadState
 from focusos.policy import get_policy
@@ -177,7 +177,6 @@ class TestRuleEngine(unittest.TestCase):
 
     def test_08b_min_settable_nice_follows_rlimit(self):
         from unittest.mock import patch
-        import resource
         from focusos import optimisation as opt
 
         with patch("os.geteuid", return_value=1000), \

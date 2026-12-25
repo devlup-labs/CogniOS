@@ -5,7 +5,7 @@ from sqlalchemy import create_engine
 import os
 import joblib
 
-from config import OS_DOCTOR_DB_PATH, OS_DOCTOR_MODELS_DIR, WORKLOADS
+from config import OS_DOCTOR_DB_PATH, WORKLOADS
 from os_doctor.featuring import ML_FEATURES, fit_and_save_scaler
 
 
