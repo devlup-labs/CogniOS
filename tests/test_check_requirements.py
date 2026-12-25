@@ -4,7 +4,7 @@ import os
 import tempfile
 import unittest
 from unittest.mock import patch
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 
 import check_requirements as cr
@@ -162,6 +162,21 @@ class TestInstallPackages(unittest.TestCase):
 
 
 class TestMainStartup(unittest.TestCase):
+    def test_check_supported_platform_accepts_linux(self):
+        self.assertTrue(app._check_supported_platform("linux"))
+
+    def test_check_supported_platform_rejects_non_linux(self):
+        stderr = StringIO()
+
+        with redirect_stderr(stderr):
+            for platform in ("darwin", "win32", "freebsd"):
+                self.assertFalse(app._check_supported_platform(platform))
+
+        message = stderr.getvalue()
+        self.assertIn("requires Linux", message)
+        self.assertIn("WSL2", message)
+        self.assertIn("macOS", message)
+
     def test_environment_returns_false_when_requirements_fail(self):
         with (
             patch.object(app, "_get_venv_python", return_value=None),
@@ -172,8 +187,27 @@ class TestMainStartup(unittest.TestCase):
         self.assertFalse(result)
         mock_requirements.assert_called_once_with(auto_install=False, quiet=False)
 
+    def test_main_exits_early_on_unsupported_platform(self):
+        stderr = StringIO()
+
+        with (
+            patch.object(app.sys, "platform", "darwin"),
+            patch.object(app, "_ensure_environment") as mock_environment,
+            redirect_stderr(stderr),
+        ):
+            with self.assertRaises(SystemExit) as exc:
+                app.main()
+
+        self.assertEqual(exc.exception.code, 1)
+        mock_environment.assert_not_called()
+        self.assertIn("requires Linux", stderr.getvalue())
+
     def test_main_exits_when_environment_check_fails(self):
-        with patch.object(app, "_ensure_environment", return_value=False), patch.object(app.subprocess, "Popen") as mock_popen:
+        with (
+            patch.object(app.sys, "platform", "linux"),
+            patch.object(app, "_ensure_environment", return_value=False),
+            patch.object(app.subprocess, "Popen") as mock_popen,
+        ):
             with self.assertRaises(SystemExit) as exc:
                 app.main()
 
