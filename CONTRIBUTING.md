@@ -150,9 +150,9 @@ Contributors cannot assign themselves on GitHub, so assignment works through com
    opening a PR before being assigned, skipping the star/fork, deleting parts
    of the PR template, ticking checklist items you didn't do, not linking the
    issue with `Closes #N`, or not disclosing AI use), or undoing a requirement
-   later, means the PR will not be merged, or its `SWoC27` and level labels are removed so it doesn't count
-   for points. Repeated violations can also lead to being unassigned from
-   your issues.
+   later, means the PR will not be merged, or its `SWoC27` and level labels
+   are removed so it doesn't count for points. Repeated violations can also
+   lead to being unassigned from your issues.
 
 ## Earn more points with your own ideas
 
