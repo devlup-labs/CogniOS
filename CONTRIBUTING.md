@@ -146,6 +146,12 @@ Contributors cannot assign themselves on GitHub, so assignment works through com
 8. **SWoC timing.** You can start working and open your PR as soon as you're
    assigned. PRs are reviewed as they come in, but merged only on or after
    **1 January 2027**, so they count for SWoC.
+9. **Rules are enforced strictly.** Not following this guide (for example
+   skipping the star/fork, trimming the PR template, or ticking boxes that
+   aren't true), or undoing a requirement later, means the PR will not be
+   merged, or its `SWoC27` and level labels are removed so it doesn't count
+   for points. Repeated violations can also lead to being unassigned from
+   your issues.
 
 ## Earn more points with your own ideas
 
