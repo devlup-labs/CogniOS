@@ -8,7 +8,7 @@ import os
 import time
 import threading
 from datetime import datetime, timezone
-from typing import Dict, List, Optional, Tuple, NamedTuple
+from typing import List, Optional, Tuple, NamedTuple
 
 
 class CpuReading(NamedTuple):

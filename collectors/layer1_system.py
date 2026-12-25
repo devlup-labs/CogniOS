@@ -1,4 +1,3 @@
-import enum
 import glob
 import logging
 import psutil
@@ -8,7 +7,6 @@ import sys
 import os
 #adding path to locate the utils
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import utils
 from utils.helpers import rate_mb_s
 from collectors.system_cpu import sample_system_cpu
 

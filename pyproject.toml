@@ -30,3 +30,6 @@ dependencies = [
     "certifi>=2026.10.18",
     "pyasn1>=0.6.5",
 ]
+
+[tool.ruff.lint]
+select = ["E9", "F"]
