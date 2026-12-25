@@ -1,5 +1,6 @@
 """Unit tests for CogniOS Deterministic Rule Engine."""
 
+import os
 import unittest
 import psutil
 
@@ -225,6 +226,94 @@ class TestRuleEngine(unittest.TestCase):
         # 4. Cycle 3 sustained BROWSING -> transitions to CONFIRMED
         st3 = sm.update(eval_browse, sys_metrics)
         self.assertEqual(st3["state"], WorkloadState.CONFIRMED)
+
+    IDLE_METRICS = {"cpu_usage_percent": 5.0, "memory_used": 4000.0, "core_count": 4}
+
+    @staticmethod
+    def _proc(pid, name, cpu, ram_mb, cmdline=None):
+        """Process dict with an explicit cmdline, so no real process is looked up."""
+        return {"pid": pid, "name": name, "cpu_percent": cpu, "memory_rss_mb": ram_mb,
+                "cmdline": cmdline or [name]}
+
+    def _idle_desktop(self):
+        return [
+            self._proc(900001, "bash", 0.0, 6.0),
+            self._proc(900002, "zsh", 0.2, 8.0),
+            self._proc(900003, "tmux", 0.1, 5.0),
+            self._proc(900004, "gnome-terminal-server", 0.5, 60.0),
+        ]
+
+    def test_10_idle_shells_are_not_coding(self):
+        """Open but idle shells and terminals must not block IDLE."""
+        scores = evaluate(self._idle_desktop(), self.IDLE_METRICS)
+        self.assertEqual(scores["CODING"]["process_count"], 0)
+
+        st = WorkloadStateManager().update(scores, self.IDLE_METRICS)
+        self.assertEqual(st["state"], WorkloadState.IDLE)
+        self.assertEqual(st["workload"], "IDLE")
+
+    def test_11_single_python3_at_3pct_is_not_coding(self):
+        """One low-CPU python3 is dropped even with a large RSS, and is not UNKNOWN either."""
+        procs = self._idle_desktop() + [self._proc(900005, "python3", 3.0, 250.0, ["python3", "app.py"])]
+        scores = evaluate(procs, self.IDLE_METRICS)
+        self.assertEqual(scores["CODING"]["process_count"], 0)
+        self.assertNotIn("UNKNOWN", scores)
+
+        st = WorkloadStateManager().update(scores, self.IDLE_METRICS)
+        self.assertEqual(st["state"], WorkloadState.IDLE)
+        self.assertEqual(st["workload"], "IDLE")
+
+    def test_12_cognios_own_processes_ignored(self):
+        """CogniOS's own processes are skipped by pid and command line; a user's script is not."""
+        procs = [
+            self._proc(os.getpid(), "python3", 25.0, 250.0),
+            self._proc(900006, "python3", 25.0, 250.0, ["python3", "/opt/cognios/cognios_as_daemon.py"]),
+            self._proc(900007, "python3", 25.0, 250.0, ["python3", "train.py"]),
+        ]
+        scores = evaluate(procs, {"cpu_usage_percent": 30.0, "memory_used": 4000.0, "core_count": 4})
+        self.assertEqual([p["pid"] for p in scores["CODING"]["matched_processes"]], [900007])
+        self.assertNotIn("UNKNOWN", scores)
+
+    def test_13_browser_only(self):
+        """A busy browser on its own is BROWSING, with no CODING evidence."""
+        procs = [self._proc(900008, "firefox", 25.0, 900.0)]
+        scores = evaluate(procs, {"cpu_usage_percent": 30.0, "memory_used": 4000.0, "core_count": 4})
+        self.assertGreater(scores["BROWSING"]["process_count"], 0)
+        self.assertEqual(scores["CODING"]["process_count"], 0)
+        self.assertEqual(max(scores, key=lambda b: scores[b]["score"]), "BROWSING")
+
+    def test_14_ide_and_compiler(self):
+        """An IDE stays strong CODING evidence next to a running compiler."""
+        procs = [
+            self._proc(900009, "code", 15.0, 600.0),
+            self._proc(900010, "gcc", 60.0, 200.0),
+            self._proc(900011, "cc1plus", 40.0, 300.0),
+        ]
+        scores = evaluate(procs, {"cpu_usage_percent": 60.0, "memory_used": 4000.0, "core_count": 4})
+        self.assertGreaterEqual(scores["CODING"]["process_count"], 1)
+        self.assertEqual(scores["COMPILATION"]["process_count"], 2)
+
+    def test_15_weak_signal_helper(self):
+        """Shells and interpreters are weak signals, IDEs are not; both still map to CODING."""
+        from focusos.rules.process_vocab import is_weak_signal
+
+        for name in ("bash", "python3.12", "gnome-terminal-server"):
+            self.assertTrue(is_weak_signal(name), name)
+        for name in ("code", "rust-analyzer", "firefox", ""):
+            self.assertFalse(is_weak_signal(name), name)
+        self.assertEqual(match_process_to_bucket("bash"), "CODING")
+
+
+    def test_16_editor_on_cognios_folder_counts(self):
+        """Known editors and compilers count even when their command line mentions CogniOS."""
+        procs = [
+            self._proc(900012, "vim", 1.0, 30.0, ["vim", "/home/u/CogniOS/config.py"]),
+            self._proc(900013, "gcc", 60.0, 200.0, ["gcc", "/home/u/CogniOS/a.c"]),
+            self._proc(900014, "python3", 25.0, 250.0, ["python3", "/home/u/CogniOS/main.py"]),
+        ]
+        scores = evaluate(procs, {"cpu_usage_percent": 30.0, "memory_used": 4000.0, "core_count": 4})
+        self.assertEqual([p["pid"] for p in scores["CODING"]["matched_processes"]], [900012])
+        self.assertEqual(scores["COMPILATION"]["process_count"], 1)
 
 
 if __name__ == "__main__":

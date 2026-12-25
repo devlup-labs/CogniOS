@@ -36,6 +36,14 @@ WORKLOAD_BUCKETS = {
     },
 }
 
+# CODING tokens that are open on almost every desktop (interpreters, shells, terminals).
+# They only count as CODING evidence with real CPU activity; every other CODING token is strong.
+WEAK_CODING_TOKENS = {
+    "python", "python3", "node", "npm", "yarn", "git",
+    "bash", "zsh", "fish", "pytest", "terminal", "gnome-terminal",
+    "gnome-terminal-server", "alacritty", "kitty", "wezterm", "tmux"
+}
+
 # Critical system/session processes that must NEVER be modified by optimization
 PROTECTED_NAMES = {
     "systemd", "init", "kthreadd", "migration", "ksoftirqd", "kworker",
@@ -47,6 +55,12 @@ PROTECTED_NAMES = {
 }
 
 
+def _matches_token(name_lower: str, token: str) -> bool:
+    """Returns True if token appears in the name as a delimited word."""
+    pattern = rf"(^|[^a-z0-9]){re.escape(token)}([^a-z0-9]|$)"
+    return re.search(pattern, name_lower) is not None
+
+
 def match_process_to_bucket(proc_name: str) -> str | None:
     """Matches a process name to a workload bucket using delimited token / word-boundary matching."""
     if not proc_name or not isinstance(proc_name, str):
@@ -56,11 +70,22 @@ def match_process_to_bucket(proc_name: str) -> str | None:
 
     for bucket, tokens in WORKLOAD_BUCKETS.items():
         for token in tokens:
-            pattern = rf"(^|[^a-z0-9]){re.escape(token)}([^a-z0-9]|$)"
-            if re.search(pattern, name_lower):
+            if _matches_token(name_lower, token):
                 return bucket
 
     return None
+
+
+def is_weak_signal(proc_name: str) -> bool:
+    """Returns True if the name matches a weak CODING token and no strong one."""
+    if not proc_name or not isinstance(proc_name, str):
+        return False
+
+    name_lower = os.path.basename(proc_name.strip().lower())
+    strong_tokens = WORKLOAD_BUCKETS["CODING"] - WEAK_CODING_TOKENS
+    if any(_matches_token(name_lower, token) for token in strong_tokens):
+        return False
+    return any(_matches_token(name_lower, token) for token in WEAK_CODING_TOKENS)
 
 
 def is_protected_process(proc_name: str) -> bool:
