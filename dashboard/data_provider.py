@@ -72,6 +72,7 @@ except Exception:
 
 from collectors.system_cpu import sample_system_cpu, get_cpu_monitor
 from collectors.process_monitor import sample_top_processes, get_process_monitor
+from collectors.process_grouping import group_processes_by_app
 
 
 # =====================================================================
@@ -596,6 +597,75 @@ def get_telemetry_history(limit=60):
         "disk_read": [0 for _ in range(limit)],
         "disk_write": [0 for _ in range(limit)]
     })
+
+
+def get_all_processes_list():
+    """Return all available process records for complete application aggregation."""
+    sim = get_active_simulation()
+
+    if sim and sim.get("processes"):
+        base_cpu = float(sim.get("cpu_pct", 25.0))
+        live_cpu = _last_sim_live_cpu if _last_sim_live_cpu > 0 else base_cpu
+        ratio = (live_cpu / base_cpu) if base_cpu > 0 else 1.0
+
+        processes = []
+        for process in sim["processes"]:
+            process_copy = dict(process)
+            process_copy["cpu"] = round(
+                max(0.1, float(process.get("cpu", 0) or 0) * ratio
+                    + random.gauss(0, 0.2)),
+                1,
+            )
+            processes.append(process_copy)
+
+        return processes
+
+    try:
+        # top_n=0 means return every sampled process.
+        return sample_top_processes(top_n=0)
+
+    except Exception:
+        processes = []
+        num_cores = psutil.cpu_count() or 1
+
+        for proc in psutil.process_iter(
+            ["pid", "ppid", "name", "exe", "cpu_percent",
+             "memory_percent", "status"]
+        ):
+            try:
+                info = proc.info
+                memory = proc.memory_info()
+                processes.append({
+                    "pid": info.get("pid"),
+                    "ppid": info.get("ppid"),
+                    "name": info.get("name") or f"proc_{info.get('pid')}",
+                    "exe": info.get("exe"),
+                    "cpu": round(
+                        (info.get("cpu_percent") or 0.0) / num_cores, 1
+                    ),
+                    "ram": round(info.get("memory_percent") or 0.0, 2),
+                    "rss_bytes": memory.rss,
+                    "rss_mb": round(memory.rss / (1024 * 1024), 2),
+                    "status": info.get("status", "running"),
+                    "is_valid": True,
+                })
+            except (psutil.NoSuchProcess, psutil.AccessDenied,
+                    psutil.ZombieProcess):
+                continue
+
+        return processes
+
+
+
+def get_processes_grouped_by_app(limit=None):
+    """Return process groups with aggregated application resource usage."""
+    processes = get_all_processes_list()
+    groups = group_processes_by_app(processes)
+
+    if limit is not None:
+        return groups[:limit]
+
+    return groups
 
 
 def get_top_processes_list(limit=10):
