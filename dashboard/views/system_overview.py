@@ -283,21 +283,93 @@ def render():
             </div>
         """)
 
-        with st.expander("🔍 View Extended Process Table (Top 20)", expanded=False):
-            all_procs = dp.get_top_processes_list(20)
-            if all_procs:
-                st.dataframe(
-                    all_procs,
-                    column_order=["pid", "name", "cpu", "ram", "status"],
-                    column_config={
-                        "pid": st.column_config.NumberColumn("PID", format="%d"),
-                        "name": st.column_config.TextColumn("Process Name"),
-                        "cpu": st.column_config.ProgressColumn("CPU %", min_value=0, max_value=100, format="%.1f%%"),
-                        "ram": st.column_config.ProgressColumn("RAM %", min_value=0, max_value=100, format="%.1f%%"),
-                        "status": st.column_config.TextColumn("Status"),
-                    },
-                    hide_index=True,
-                    use_container_width=True
-                )
+        with st.container():
+            st.subheader("🔍 Extended Process Monitor")
+            view_mode = st.radio(
+                "Group processes",
+                ["By process", "By app"],
+                horizontal=True,
+                key="process_grouping_view",
+            )
+
+            if view_mode == "By process":
+                all_procs = dp.get_top_processes_list(20)
+
+                if all_procs:
+                    st.dataframe(
+                        all_procs,
+                        column_order=["pid", "name", "cpu", "ram", "status"],
+                        column_config={
+                            "pid": st.column_config.NumberColumn("PID", format="%d"),
+                            "name": st.column_config.TextColumn("Process Name"),
+                            "cpu": st.column_config.ProgressColumn(
+                                "CPU %", min_value=0, max_value=100, format="%.1f%%"
+                            ),
+                            "ram": st.column_config.ProgressColumn(
+                                "RAM %", min_value=0, max_value=100, format="%.1f%%"
+                            ),
+                            "status": st.column_config.TextColumn("Status"),
+                        },
+                        hide_index=True,
+                        use_container_width=True,
+                    )
+                else:
+                    st.info("No process data available.")
+
+            else:
+                app_groups = dp.get_processes_grouped_by_app()
+
+                if app_groups:
+                    st.caption(
+                        f"{len(app_groups)} application groups found"
+                    )
+
+                    for index, group in enumerate(app_groups):
+                        app_name = group["app_name"]
+
+                        process_count = group["process_count"]
+                        process_label = (
+                            "process" if process_count == 1 else "processes"
+                        )
+
+                        with st.expander(
+                            f"{app_name} · {process_count} {process_label}",
+                            expanded=False,
+                        ):
+                            cpu_col, ram_col = st.columns(2)
+                            memory_col, count_col = st.columns(2)
+
+                            cpu_col.metric("Total CPU", f"{group['cpu']:.1f}%")
+                            ram_col.metric("Total RAM", f"{group['ram']:.2f}%")
+                            memory_col.metric("Memory", f"{group['rss_mb']:.2f} MB")
+                            count_col.metric("Processes", process_count)
+
+                            st.dataframe(
+                                group["processes"],
+                                column_order=[
+                                    "pid", "name", "cpu", "ram", "status"
+                                ],
+                                column_config={
+                                    "pid": st.column_config.NumberColumn(
+                                        "PID", format="%d"
+                                    ),
+                                    "name": st.column_config.TextColumn(
+                                        "Process Name"
+                                    ),
+                                    "cpu": st.column_config.NumberColumn(
+                                        "CPU %", format="%.1f%%"
+                                    ),
+                                    "ram": st.column_config.NumberColumn(
+                                        "RAM %", format="%.2f%%"
+                                    ),
+                                    "status": st.column_config.TextColumn(
+                                        "Status"
+                                    ),
+                                },
+                                hide_index=True,
+                                use_container_width=True,
+                            )
+                else:
+                    st.info("No active application groups found.")
 
         st.html("</div>")
