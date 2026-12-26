@@ -120,6 +120,16 @@ class ProcessMonitor:
                     name = proc.name()
                     status = proc.status()
                     try:
+                        ppid = proc.ppid()
+                    except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+                        ppid = None
+
+                    try:
+                        exe = proc.exe() or None
+                    except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+                        exe = None
+
+                    try:
                         nice = proc.nice()
                     except (psutil.AccessDenied, AttributeError):
                         nice = 0
@@ -136,7 +146,9 @@ class ProcessMonitor:
 
                     results.append({
                         "pid": pid,
+                        "ppid": ppid,
                         "name": name,
+                        "exe": exe,
                         "cpu": cpu_pct,
                         "cpu_percent": cpu_pct,
                         "cpu_normalized": cpu_normalized,
