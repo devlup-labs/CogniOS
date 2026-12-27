@@ -68,9 +68,12 @@ class RRCFDetector:
         return float(np.mean(scores))
 
     def update(self, x: np.ndarray) -> None:
-        """Learn an accepted sample and evict the oldest if needed."""
+        """Learn a sample and calibrate the threshold during warmup."""
         x = self._validate(x)
+        self._learn(x, self.score(x))
 
+    def _learn(self, x, score):
+        """Insert a sample using its previously calculated score."""
         if self._dimension is None:
             self._dimension = x.size
 
@@ -86,33 +89,30 @@ class RRCFDetector:
         self._next_index += 1
         self._samples_seen += 1
 
+        if self._samples_seen <= self.warmup and self.threshold is None:
+            self._warmup_scores.append(score)
+
+            if self._samples_seen == self.warmup:
+                self.threshold = max(
+                    1.0,
+                    float(np.percentile(self._warmup_scores, 99)) * 1.5,
+                )
+
     def is_anomaly(self, x: np.ndarray) -> bool:
         """Score first and learn only non-anomalous samples."""
         x = self._validate(x)
         score = self.score(x)
 
         if self._samples_seen < self.warmup:
-            self._warmup_scores.append(score)
-            self.update(x)
-
-            if (
-                self._samples_seen == self.warmup
-                and self.threshold is None
-            ):
-                self.threshold = max(
-                    1.0,
-                    float(np.percentile(self._warmup_scores, 99)) * 1.5,
-                )
-
+            self._learn(x, score)
             return False
 
-        if self.threshold is None:
-            self.threshold = 10.0
+        threshold = self.threshold if self.threshold is not None else 10.0
 
-        if score > self.threshold:
+        if score > threshold:
             return True
 
-        self.update(x)
+        self._learn(x, score)
         return False
 
     def save(self, path: str) -> None:
