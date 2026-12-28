@@ -2,11 +2,13 @@
 
 import unittest
 import os
+import sqlite3
 import tempfile
 
 from blackbox import recorder
 from blackbox.process_attribution import attribute_processes
 from blackbox.replay import build_llm_context, replay
+from db import init_layer2_db
 
 
 def snapshot(timestamp, *processes):
@@ -139,6 +141,50 @@ class TestProcessAttribution(unittest.TestCase):
             self.assertIn("Top Process Contributors", context)
             self.assertIn("culprit", context)
             conn.close()
+
+    def test_real_layer2_schema_reads_ram_peak_column(self):
+        """Regression test for db.py's ``ram_N_peak`` column spelling."""
+        with tempfile.TemporaryDirectory() as temp_dir:
+            conn = sqlite3.connect(os.path.join(temp_dir, "telemetry.db"))
+            init_layer2_db(conn)
+            columns = [item[1] for item in conn.execute("PRAGMA table_info(layer2_proc)")]
+
+            def insert(timestamp, cpu, ram):
+                values = {column: None for column in columns}
+                values.update(
+                    timestamp=timestamp,
+                    cpu_1_pid=42,
+                    cpu_1_ppid=1,
+                    cpu_1_name="culprit",
+                    cpu_1_status="running",
+                    cpu_1_cpu_peak=cpu,
+                    ram_1_pid=42,
+                    ram_1_ppid=1,
+                    ram_1_name="culprit",
+                    ram_1_status="running",
+                    ram_1_peak=ram,
+                )
+                names = list(values)
+                conn.execute(
+                    f"INSERT INTO layer2_proc ({','.join(names)}) VALUES ({','.join('?' for _ in names)})",
+                    [values[name] for name in names],
+                )
+
+            for timestamp in (0, 10, 20, 30, 40, 50):
+                insert(timestamp, 5, 10)
+            for timestamp in (60, 70):
+                insert(timestamp, 80, 100)
+            conn.commit()
+            rows = [
+                dict(zip(columns, row))
+                for row in conn.execute("SELECT * FROM layer2_proc ORDER BY timestamp")
+            ]
+            result = attribute_processes(rows, 60, 70, baseline_seconds=60)
+            conn.close()
+
+        self.assertEqual(result[0]["name"], "culprit")
+        self.assertEqual(result[0]["ram_baseline"], 10.0)
+        self.assertEqual(result[0]["ram_rise"], 90.0)
 
 
 if __name__ == "__main__":

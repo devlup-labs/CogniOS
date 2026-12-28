@@ -173,9 +173,18 @@ def _prefixed_processes(row: Mapping[str, Any]) -> list[dict[str, Any]]:
                     break
             value = None
             for field in metric_fields:
-                candidate = row.get(f"{prefix}_{index}_{field}")
-                if _number(candidate) is not None:
-                    value = candidate
+                # ``db.init_layer2_db`` names the RAM value ``ram_N_peak``;
+                # CPU keeps the longer ``cpu_N_cpu_peak`` spelling. Accept
+                # both the real schema and compact/synthetic row spellings.
+                field_names = [field]
+                if prefix == "ram" and field == "ram_peak":
+                    field_names.insert(0, "peak")
+                for field_name in field_names:
+                    candidate = row.get(f"{prefix}_{index}_{field_name}")
+                    if _number(candidate) is not None:
+                        value = candidate
+                        break
+                if value is not None:
                     break
             if value is not None:
                 entry["cpu_peak" if prefix == "cpu" else "ram_peak"] = value
