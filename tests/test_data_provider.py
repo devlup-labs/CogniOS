@@ -103,7 +103,9 @@ class TestOsDoctorDiagnoses(TempDirTestCase):
         self.add(1, metadata="{broken", data="", confidence=None)
         self.add(2, metadata=json.dumps({"pid": 7}),
                  data=json.dumps({"raw": {"cpu": 90}, "scaled": {"cpu": 0.9}}))
-        good, broken = dp.get_os_doctor_diagnoses()
+        self.add(3, data="{broken")
+        bad_data, good, broken = dp.get_os_doctor_diagnoses()
+        self.assertEqual((bad_data["raw_metrics"], bad_data["scaled_metrics"]), ({}, {}))
         self.assertEqual((broken["metadata"], broken["raw_metrics"], broken["scaled_metrics"]),
                          ({}, {}, {}))
         self.assertEqual(broken["confidence"], 60.0)
@@ -143,6 +145,12 @@ class TestZScoreSeries(TempDirTestCase):
         self.assertEqual(series["mem_z_scores"], [-1.26, -0.63, 0.0, 0.63, 1.26])
         self.assertEqual((series["cpu_baseline"], series["mem_baseline"]), (30.0, 52.0))
         self.assertEqual(series["max_z"], 1.26)
+
+    def test_baseline_covers_more_than_the_visible_window(self):
+        self.fill(self.blackbox_db, "blackbox_telemetry", [(10, 10)] * 60 + [(30, 30)] * 60)
+        series = dp.get_blackbox_zscore_series()
+        self.assertEqual(series["raw_cpu"], [30.0] * 60)
+        self.assertEqual((series["cpu_baseline"], series["mem_baseline"]), (20.0, 20.0))
 
     def test_falls_back_to_layer1_sys_without_blackbox_database(self):
         self.fill(self.telemetry_db, "layer1_sys", [(10, 50), (20, 51), (30, 52)])
@@ -212,8 +220,8 @@ class TestStopDaemonProcess(TempDirTestCase):
         self.addCleanup(patcher.stop)
         return patcher.start()
 
-    def daemon(self):
-        proc = MagicMock(pid=-1, info={"name": "cognios-daemon", "cmdline": []})
+    def daemon(self, pid=-1, name="cognios-daemon", cmdline=()):
+        proc = MagicMock(pid=pid, info={"name": name, "cmdline": list(cmdline)})
         self.procs.append(proc)
         return proc
 
@@ -228,11 +236,24 @@ class TestStopDaemonProcess(TempDirTestCase):
         for which in ("/bin/systemctl", None):
             self.which.return_value = which
             self.procs.clear()
+            self.run_cmd.reset_mock()
             proc = self.daemon()
             self.assertEqual(dp.stop_daemon_process(),
                              (True, "Daemon terminated 1 daemon process(es)."))
             proc.terminate.assert_called_once()
             proc.kill.assert_not_called()
+            # An inactive service is only queried, never stopped.
+            self.assertEqual([call.args[0][2] for call in self.run_cmd.call_args_list],
+                             ["is-active"] if which else [])
+
+    def test_only_daemon_processes_are_signalled(self):
+        script = self.daemon(name="python", cmdline=["python", "cognios_as_daemon.py"])
+        other = self.daemon(name="python", cmdline=["python", "main.py"])
+        itself = self.daemon(pid=os.getpid())
+        self.assertEqual(dp.stop_daemon_process()[1], "Daemon terminated 1 daemon process(es).")
+        script.terminate.assert_called_once()
+        other.terminate.assert_not_called()
+        itself.terminate.assert_not_called()
 
     def test_systemctl_timeout_still_signals_the_process(self):
         self.run_cmd.side_effect = subprocess.TimeoutExpired("systemctl", 5)
@@ -246,7 +267,8 @@ class TestStopDaemonProcess(TempDirTestCase):
         pid_file = os.path.join(self.tmp, ".cognios_daemon.pid")
         with open(pid_file, "w"):
             pass
-        message = dp.stop_daemon_process()[1]
+        message = dp.stop_daemon_process(timeout=7)[1]
+        self.assertEqual(dp.psutil.wait_procs.call_args.kwargs, {"timeout": 7})
         proc.kill.assert_called_once()
         self.assertIn("force-killed 1 that ignored SIGTERM", message)
         self.assertFalse(os.path.exists(pid_file))
