@@ -4,6 +4,12 @@ import numpy as np
 from datetime import datetime
 import config
 from blackbox.recorder import get_window_rows
+from blackbox.process_attribution import (
+    attribute_incident_processes,
+    attribute_processes,
+    load_layer2_rows,
+    rank_processes,
+)
 
 # Samples above the limit that are closer together than this belong to one incident.
 MERGE_GAP_SEC = 15.0
@@ -59,7 +65,9 @@ def _event(kind: str, start: float, end: float, peak: float, detail: str, severi
 
 
 def _metric_incidents(rows, key, kind, label, unit, min_rise, brief_rise, high_level) -> list[dict]:
-    samples = [(r.get('timestamp') or 0, r[key]) for r in rows if r.get(key) is not None]
+    # Historical rows may not contain every metric. Treat an omitted value as
+    # unavailable instead of raising while replaying the incident.
+    samples = [(r.get('timestamp') or 0, r.get(key)) for r in rows if r.get(key) is not None]
     if len(samples) < 10:
         return []
 
@@ -175,13 +183,58 @@ def _trend_summary(rows: list[dict]) -> str:
         f"Load avg: {rows[-1].get('load_avg1', 'N/A')}"
     )
 
-def replay(conn, crash_time: float = None, window_minutes: int = 30) -> dict:
+def _layer2_rows_for_replay(
+    conn,
+    start_time: float,
+    crash_time: float,
+    process_rows=None,
+    process_conn=None,
+    process_db_path=None,
+):
+    """Resolve process snapshots from an injected source or telemetry DB."""
+
+    if process_rows is not None:
+        return list(process_rows)
+    if process_conn is not None:
+        return load_layer2_rows(process_conn, start_time, crash_time)
+    # A unified SQLite fixture is convenient for tests and deployments that
+    # put both tables in one file.
+    same_db = load_layer2_rows(conn, start_time, crash_time)
+    if same_db:
+        return same_db
+    path = process_db_path or getattr(config, "DB_PATH", None)
+    return load_layer2_rows(path, start_time, crash_time) if path else []
+
+
+def replay(
+    conn,
+    crash_time: float = None,
+    window_minutes: int = 30,
+    *,
+    process_rows=None,
+    process_conn=None,
+    process_db_path=None,
+) -> dict:
     if crash_time is None:
         crash_time = time.time()
     start_time = crash_time - (window_minutes * 60)
     rows = get_window_rows(conn, start_time, crash_time)
 
     events = _build_events(rows)
+    layer2_rows = _layer2_rows_for_replay(
+        conn,
+        start_time,
+        crash_time,
+        process_rows=process_rows,
+        process_conn=process_conn,
+        process_db_path=process_db_path,
+    )
+    for event in events:
+        event['top_processes'] = attribute_incident_processes(
+            layer2_rows,
+            event.get('timestamp', start_time),
+            event.get('end_timestamp', event.get('timestamp', start_time)),
+        )
     chain  = _build_chain(events)
 
     return {
@@ -196,10 +249,11 @@ def replay(conn, crash_time: float = None, window_minutes: int = 30) -> dict:
 
 def build_llm_context(conn, crash_time: float = None,
                       heartbeat_gap: float = None,
-                      systemd_crash: bool = None) -> str:
+                      systemd_crash: bool = None,
+                      **replay_options) -> str:
     
     # Builds rich context string to feed to LLaMA. Includes trend, event chain, crash signal info
-    result = replay(conn, crash_time=crash_time)
+    result = replay(conn, crash_time=crash_time, **replay_options)
 
     # crash signal section
     crash_signal = ""
@@ -207,6 +261,24 @@ def build_llm_context(conn, crash_time: float = None,
         crash_signal += f"Heartbeat gap: {heartbeat_gap:.1f}s (daemon stopped unexpectedly). "
     if systemd_crash is not None:
         crash_signal += f"Systemd journal: {'crash detected' if systemd_crash else 'clean shutdown'}."
+
+    process_lines = []
+    for event in result.get('chain', []):
+        top_processes = event.get('top_processes') or []
+        if not top_processes:
+            continue
+        process_lines.append(f"[{event.get('time', '??:??')}] {event.get('type', 'incident')}:")
+        for process in top_processes[:3]:
+            cpu_rise = process.get('cpu_rise', 0.0)
+            ram_rise = process.get('ram_rise', 0.0)
+            io_rise = process.get('io_rise')
+            io_text = f", I/O +{io_rise:.2f}" if io_rise is not None else ""
+            process_lines.append(
+                f"  {process.get('rank', '?')}. {process.get('name', 'unknown')} "
+                f"(score {process.get('score', 0.0):.3f}; CPU +{cpu_rise:.2f}, "
+                f"RAM +{ram_rise:.2f}{io_text}; first rise {process.get('first_rise', 'N/A')})"
+            )
+    process_context = "\n".join(process_lines) if process_lines else "No process snapshots available for these incidents."
 
     context = f"""=== CogniOS BlackBox Crash Report ===
 
@@ -217,6 +289,9 @@ Window: last {30} minutes | Total telemetry rows: {result['total_rows']}
 
 --- Event Chain (what happened, in order) ---
 {result['timeline_text']}
+
+--- Top Process Contributors (incident rise vs pre-incident baseline) ---
+{process_context}
 
 --- Crash Signal ---
 {crash_signal if crash_signal else 'No crash signal info available.'}

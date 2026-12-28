@@ -152,7 +152,7 @@ Combines both checks:
 ### `replay.py`
 
 ```python
-def replay(conn, crash_time: float = None, window_minutes: int = 30) -> dict
+def replay(conn, crash_time: float = None, window_minutes: int = 30, **process_options) -> dict
 ```
 Fetches the window, detects events, deduplicates them into a chain, and
 returns:
@@ -163,6 +163,14 @@ returns:
     'timeline_text': str, 'trend_summary': str,
 }
 ```
+
+Each event also contains `top_processes`, up to three deterministic process/app
+contributors ranked by incident CPU/RAM rise versus the preceding five-minute
+baseline. Child processes are grouped under an observed parent app. Optional
+I/O fields are used only when an existing `layer2_proc` producer supplies them;
+the BlackBox collector does not add per-process I/O collection. `replay()` can
+receive synthetic `process_rows` for tests, or read `layer2_proc` from
+`process_db_path` (the normal telemetry database by default).
 
 ```python
 def build_llm_context(conn, crash_time=None, heartbeat_gap=None, systemd_crash=None) -> str

@@ -1287,7 +1287,7 @@ def get_blackbox_incident_status(scrub_minutes=0):
         conn = get_blackbox_conn()
         now = time.time()
         end_time = now + (scrub_minutes * 60)
-        rep = replay(conn, crash_time=end_time, window_minutes=30)
+        rep = replay(conn, crash_time=end_time, window_minutes=30, process_db_path=DB_PATH)
         conn.close()
         
         events = rep.get('chain', [])
@@ -1298,6 +1298,7 @@ def get_blackbox_incident_status(scrub_minutes=0):
         return {
             "has_incidents": has_incidents,
             "incident_count": len(events),
+            "incidents": events,
             "trend_summary": trend_summary,
             "total_rows": rows_count,
             "status_label": f"{len(events)} INCIDENT{'' if len(events) == 1 else 'S'} DETECTED" if has_incidents else "ALL BASELINES NOMINAL",
@@ -1307,6 +1308,7 @@ def get_blackbox_incident_status(scrub_minutes=0):
         return {
             "has_incidents": False,
             "incident_count": 0,
+            "incidents": [],
             "trend_summary": "System operating normally within baselines",
             "total_rows": 0,
             "status_label": "ALL BASELINES NOMINAL",
@@ -1406,7 +1408,7 @@ def get_forensic_event_chain(scrub_minutes=0):
             conn = get_blackbox_conn()
             now = time.time()
             end_time = now + (scrub_minutes * 60)
-            rep = replay(conn, crash_time=end_time, window_minutes=30)
+            rep = replay(conn, crash_time=end_time, window_minutes=30, process_db_path=DB_PATH)
             conn.close()
             
             raw_events = rep.get('chain') or rep.get('events') or []
@@ -1421,7 +1423,10 @@ def get_forensic_event_chain(scrub_minutes=0):
                     "color": color,
                     "type": ev_type,
                     "msg": ev.get('detail', 'Anomaly event detected'),
-                    "severity": sev
+                    "severity": sev,
+                    # Keep structured attribution data intact for the incident
+                    # card; callers should not have to parse ``msg``.
+                    "top_processes": ev.get('top_processes') or [],
                 })
             if events:
                 return events
@@ -1429,6 +1434,25 @@ def get_forensic_event_chain(scrub_minutes=0):
         pass
 
     return []
+
+
+def _top_process_observation(rep: dict) -> str:
+    """Format replay attribution for the deterministic dashboard report."""
+
+    observations = []
+    for event in rep.get("chain", []):
+        top = event.get("top_processes") or []
+        if not top:
+            continue
+        names = []
+        for process in top[:3]:
+            name = process.get("name", "unknown")
+            names.append(
+                f"{name} (CPU +{float(process.get('cpu_rise') or 0.0):.1f}, "
+                f"RAM +{float(process.get('ram_rise') or 0.0):.1f})"
+            )
+        observations.append(f"{event.get('type', 'incident')}: " + ", ".join(names))
+    return " | ".join(observations)
 
 
 def format_ai_response_to_html(md_text: str) -> str:
@@ -1525,8 +1549,8 @@ def get_ai_post_mortem(user_query=None, scrub_minutes=0, history=None):
         conn = get_blackbox_conn()
         now = time.time()
         target_time = now + (scrub_minutes * 60)
-        context = build_llm_context(conn, crash_time=target_time)
-        rep = replay(conn, crash_time=target_time, window_minutes=30)
+        context = build_llm_context(conn, crash_time=target_time, process_db_path=DB_PATH)
+        rep = replay(conn, crash_time=target_time, window_minutes=30, process_db_path=DB_PATH)
         
         groq_key = get_groq_api_key()
         groq_model = os.environ.get("GROQ_MODEL") or getattr(config, "GROQ_MODEL", "llama-3.3-70b-versatile")
@@ -1578,7 +1602,17 @@ def get_ai_post_mortem(user_query=None, scrub_minutes=0, history=None):
             else "System parameters remained within steady-state dynamic baselines during this window."
         )
         
-        obs_block = f"{trend_bullets}\n- **Telemetry Window**: {rep.get('total_rows', 0)} data samples evaluated\n- **Anomaly Threshold**: Dynamic Z-score active (σ > {config.BLACKBOX_Z_THRESHOLD})"
+        process_observation = _top_process_observation(rep)
+        process_line = (
+            f"\n- **Top process contributors**: {process_observation}"
+            if process_observation else
+            "\n- **Top process contributors**: unavailable (no layer2_proc snapshots for the incident)"
+        )
+        obs_block = (
+            f"{trend_bullets}\n- **Telemetry Window**: {rep.get('total_rows', 0)} data samples evaluated"
+            f"\n- **Anomaly Threshold**: Dynamic Z-score active (σ > {config.BLACKBOX_Z_THRESHOLD})"
+            f"{process_line}"
+        )
         
         return f"""### Executive Summary
 {summary}

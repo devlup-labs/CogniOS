@@ -2,6 +2,7 @@
 
 import os
 import time
+import html
 import pandas as pd
 import streamlit as st
 import dashboard.data_provider as dp
@@ -619,13 +620,33 @@ def render():
                 badge_level = ev.get('level', 'WARN')
                 ev_time = ev.get('time', '??:??')
                 ev_msg = ev.get('msg', '')
+                top_processes = ev.get('top_processes') or []
+                process_markup = ""
+                if top_processes:
+                    process_items = []
+                    for process in top_processes[:3]:
+                        name = html.escape(str(process.get('name', 'unknown')))
+                        cpu_rise = float(process.get('cpu_rise') or 0.0)
+                        ram_rise = float(process.get('ram_rise') or 0.0)
+                        score = float(process.get('score') or 0.0)
+                        process_items.append(
+                            f"<span style='margin-right:14px;'>{process.get('rank', '?')}. "
+                            f"<strong style='color:#00f5c4;'>{name}</strong> "
+                            f"CPU +{cpu_rise:.1f} / RAM +{ram_rise:.1f} "
+                            f"(score {score:.2f})</span>"
+                        )
+                    process_markup = (
+                        "<div style='margin:7px 0 0 79px; color:#94a3b8; font-size:11px;'>"
+                        "Top process contributors: " + "".join(process_items) + "</div>"
+                    )
                 events_html.append(
                     f'<div style="display:flex; align-items:center; gap:14px; padding:10px 16px; '
                     f'background:#101725; border-radius:8px; margin-bottom:8px; border-left:3px solid {badge_color}; '
                     f'font-family:\'JetBrains Mono\', monospace; font-size:13px; box-shadow:0 2px 8px rgba(0,0,0,0.2);">'
                     f'<span style="color:#64748b; font-weight:600; min-width:65px;">{ev_time}</span>'
                     f'<span style="color:{badge_color}; font-weight:700; min-width:48px;">{badge_level}:</span>'
-                    f'<span style="color:#e2e8f0; flex-grow:1;">{ev_msg}</span>'
+                    f'<span style="color:#e2e8f0; flex-grow:1;">{html.escape(str(ev_msg))}</span>'
+                    f'{process_markup}'
                     f'</div>'
                 )
 
