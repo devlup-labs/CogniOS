@@ -87,6 +87,9 @@ def _distance(data, metadata, old_data, old_metadata):
     leaders = _leaders(metadata)
     if data["workload_id"] != old_data["workload_id"] or leaders is None or leaders != _leaders(old_metadata):
         return None
+    # A quiet-hour alert (#132) is about the time of day, so a daytime answer does not cover it.
+    if data.get("rule", "forest") != old_data.get("rule", "forest"):
+        return None
     largest = 0.0
     for feature in ML_FEATURES:
         new, old = data["raw"][feature], old_data["raw"][feature]

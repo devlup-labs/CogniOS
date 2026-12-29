@@ -121,6 +121,14 @@ class TestSimilarity(TempDbCase):
         del stored["workload_id"]
         self.assertIsNone(self.match(self.marked_db(stored)))
 
+    def test_rule_must_match(self):
+        # Alerts stored without a rule came from the forest.
+        for stored, new, similar in ((None, None, True), (None, "forest", True), ("quiet_hour", "quiet_hour", True),
+                                     (None, "quiet_hour", False), ("quiet_hour", "forest", False)):
+            with self.subTest(stored=stored, new=new):
+                old_alert, new_alert = ({**alert(), **({"rule": rule} if rule else {})} for rule in (stored, new))
+                self.assertEqual(self.match(self.marked_db(old_alert), new_alert) is not None, similar)
+
     def test_top_processes_must_match_by_name(self):
         path = self.marked_db()
         self.assertIsNone(self.match(path, metadata=meta(cpu_1_name="gcc")))
