@@ -4,7 +4,7 @@ import os
 import tempfile
 import unittest
 from unittest.mock import patch
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 
 import check_requirements as cr
@@ -179,3 +179,197 @@ class TestMainStartup(unittest.TestCase):
 
         self.assertEqual(exc.exception.code, 1)
         mock_popen.assert_not_called()
+
+
+class TestMarkerEvaluationWithPackaging(unittest.TestCase):
+    def _linux_env(self, python_version: str = "3.13", python_full_version: str = "3.13.5") -> dict[str, str]:
+        return {
+            "os_name": "posix",
+            "sys_platform": "linux",
+            "platform_machine": "x86_64",
+            "platform_python_implementation": "CPython",
+            "platform_release": "6.8.0",
+            "platform_system": "Linux",
+            "platform_version": "#1",
+            "python_version": python_version,
+            "python_full_version": python_full_version,
+            "implementation_name": "cpython",
+            "implementation_version": python_full_version,
+            "extra": "",
+        }
+
+    def test_nested_markers_and_or_precedence(self):
+        env = self._linux_env("3.13", "3.13.5")
+        nested = cr.Requirement(
+            "pkg==1.0 ; (sys_platform == 'win32' or sys_platform == 'linux') and python_full_version >= '3.12'"
+        )
+        self.assertTrue(nested.marker.evaluate(env))
+
+        # 'and' binds tighter than 'or': False or (True and False) -> False;
+        # True or (False and False) -> True
+        prec_true = cr.Requirement(
+            "pkg==1.0 ; sys_platform == 'linux' or sys_platform == 'win32' and python_version == '3.11'"
+        )
+        prec_false = cr.Requirement(
+            "pkg==1.0 ; sys_platform == 'win32' or sys_platform == 'linux' and python_version == '3.11'"
+        )
+        self.assertTrue(prec_true.marker.evaluate(env))
+        self.assertFalse(prec_false.marker.evaluate(env))
+
+    def test_in_and_not_in_operators(self):
+        env = self._linux_env()
+        self.assertTrue(cr.Requirement("pkg==1.0 ; 'linux' in sys_platform").marker.evaluate(env))
+        self.assertTrue(cr.Requirement("pkg==1.0 ; 'win' not in sys_platform").marker.evaluate(env))
+        self.assertFalse(cr.Requirement("pkg==1.0 ; 'win' in sys_platform").marker.evaluate(env))
+
+    def test_version_comparisons_and_compatible_release(self):
+        env_311 = self._linux_env("3.11", "3.11.0")
+        self.assertTrue(cr.Requirement("pkg==1.0 ; python_version >= '3.9'").marker.evaluate(env_311))
+        self.assertTrue(cr.Requirement("pkg==1.0 ; python_full_version == '3.11.0'").marker.evaluate(env_311))
+        self.assertFalse(cr.Requirement("pkg==1.0 ; python_full_version >= '3.12'").marker.evaluate(env_311))
+        self.assertTrue(cr.Requirement("pkg==1.0 ; python_full_version ~= '3.11.0'").marker.evaluate(env_311))
+        self.assertFalse(cr.Requirement("pkg==1.0 ; python_full_version ~= '3.12.0'").marker.evaluate(env_311))
+
+
+class TestCheckMissingPackages(unittest.TestCase):
+    def _write_reqs(self, tmpdir: str, content: str) -> str:
+        path = os.path.join(tmpdir, "requirements.txt")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(content)
+        return path
+
+    def test_detects_installed_and_missing_distributions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            req_path = self._write_reqs(tmp, "requests==2.34.2\nmissing-pkg==1.0.0\n")
+
+            def fake_dist(name: str):
+                if name == "requests":
+                    return object()
+                raise cr.importlib.metadata.PackageNotFoundError(name)
+
+            with patch.object(cr.importlib.metadata, "distribution", side_effect=fake_dist):
+                missing = cr.check_missing_packages(req_path)
+
+        self.assertEqual(missing, [("missing-pkg==1.0.0", "missing-pkg")])
+
+    def test_handles_distribution_names_differing_from_import_names(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            req_path = self._write_reqs(
+                tmp,
+                "python-dateutil==2.9.0.post0\ngoogle-auth==2.56.3\npyside6-essentials==6.12.1\n",
+            )
+            installed = {"python-dateutil", "google-auth", "pyside6-essentials"}
+
+            def fake_dist(name: str):
+                if name in installed:
+                    return object()
+                raise cr.importlib.metadata.PackageNotFoundError(name)
+
+            with patch.object(cr.importlib.metadata, "distribution", side_effect=fake_dist):
+                missing = cr.check_missing_packages(req_path)
+
+        self.assertEqual(missing, [])
+        self.assertEqual(cr.get_module_name("scikit-learn>=1.9,<1.10"), "sklearn")
+        self.assertEqual(cr.get_module_name("google-genai>=2.16.0"), "google.genai")
+
+    def test_module_import_false_positive_does_not_hide_missing_distribution(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            req_path = self._write_reqs(tmp, "missing-dist==1.0.0\n")
+
+            with (
+                patch.object(
+                    cr.importlib.metadata,
+                    "distribution",
+                    side_effect=cr.importlib.metadata.PackageNotFoundError("missing-dist"),
+                ),
+                patch.object(cr, "is_module_installed", return_value=True),
+            ):
+                missing = cr.check_missing_packages(req_path)
+
+        self.assertEqual(missing, [("missing-dist==1.0.0", "missing-dist")])
+
+    def test_skips_platform_inapplicable_and_extra_markers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            req_path = self._write_reqs(
+                tmp,
+                "\n".join(
+                    [
+                        "colorama==0.4.6 ; sys_platform == 'win32'",
+                        "numpy==2.4.6 ; python_full_version < '3.12'",
+                        "numpy==2.5.1 ; python_full_version >= '3.12'",
+                        "umap-learn==0.6.1 ; extra == 'research'",
+                    ]
+                ),
+            )
+            linux_env = {
+                "sys_platform": "linux",
+                "python_full_version": "3.13.5",
+                "python_version": "3.13",
+                "implementation_version": "3.13.5",
+                "extra": "",
+            }
+
+            with (
+                patch.object(cr, "_get_marker_environment", return_value=linux_env),
+                patch.object(cr, "is_distribution_installed", return_value=False),
+            ):
+                missing = cr.check_missing_packages(req_path)
+
+        self.assertEqual(missing, [("numpy==2.5.1", "numpy")])
+
+    def test_emits_diagnostic_for_malformed_requirements_and_markers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            req_path = self._write_reqs(
+                tmp,
+                "\n".join(
+                    [
+                        "# comment line",
+                        "",
+                        "-r other.txt",
+                        "--hash=sha256:deadbeef",
+                        ">=1.0.0",
+                        "broken-marker==1.0.0 ; invalid_syntax ===",
+                        "real-missing==1.2.3",
+                    ]
+                ),
+            )
+            stderr_buf = StringIO()
+
+            with (
+                patch.object(cr, "is_distribution_installed", return_value=False),
+                redirect_stderr(stderr_buf),
+            ):
+                missing = cr.check_missing_packages(req_path)
+
+        self.assertEqual(missing, [("real-missing==1.2.3", "real-missing")])
+        diagnostics = stderr_buf.getvalue()
+        self.assertIn("Ignoring malformed requirement", diagnostics)
+        self.assertIn(">=1.0.0", diagnostics)
+        self.assertIn("broken-marker==1.0.0 ; invalid_syntax ===", diagnostics)
+
+    def test_preserves_direct_urls_extras_and_specifiers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            req_path = self._write_reqs(
+                tmp,
+                "\n".join(
+                    [
+                        "demo-url @ https://example.com/demo-1.0.0-py3-none-any.whl",
+                        "demo-url-extras[foo,bar] @ https://example.com/demo-1.0.0-py3-none-any.whl ; sys_platform != 'invalid'",
+                        "uvicorn[standard]>=0.30.0",
+                        "requests==2.34.2",
+                    ]
+                ),
+            )
+
+            with patch.object(cr, "is_distribution_installed", return_value=False):
+                missing = cr.check_missing_packages(req_path)
+
+        self.assertEqual(
+            missing,
+            [
+                ("demo-url @ https://example.com/demo-1.0.0-py3-none-any.whl", "demo-url"),
+                ("demo-url-extras[bar,foo] @ https://example.com/demo-1.0.0-py3-none-any.whl", "demo-url-extras"),
+                ("uvicorn[standard]>=0.30.0", "uvicorn"),
+                ("requests==2.34.2", "requests"),
+            ],
+        )
