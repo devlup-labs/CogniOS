@@ -67,6 +67,7 @@ os_doctor/
 │── collect_training.py   # Records training rows for one workload baseline
 │── i_forest_train.py     # Trains one Isolation Forest + scaler per workload
 │── i_forest_predict.py   # Live anomaly detection loop (run by the daemon)
+│── habit_profile.py      # Habit-aware mode: compares load with usage_profile
 │── alerts_db.py          # alerts.db storage
 │── llm_layer.py          # Diagnosis: LLM explanation, rule-based fallback, severity
 │── models/               # Trained iso_forest_<workload>.joblib + scaler_<workload>.joblib
@@ -169,6 +170,13 @@ Useful options: `--faults cpu,memory,disk_io,processes` (or `all`), `--runs 2`,
 `--grace-seconds 10`, `--output-dir benchmark_results`. Run
 `python -m os_doctor.benchmark --help` for the full list.
 
+`--usage-profile PATH` compares the habit-aware mode (section 7) with the forest
+alone. `PATH` is a SQLite file with a `usage_profile` table, opened read-only.
+Every sample is scored twice. The main results stay forest-only. The report adds
+detected faults and false alarms for both. Quiet-hour alerts are raised once per
+episode, while forest alerts repeat on every check, so compare the counts with
+that in mind.
+
 Report fields:
 
 - Overall and per-fault detection rate: detected fault runs divided by total
@@ -183,6 +191,50 @@ Report fields:
 
 The scoring logic lives in `os_doctor/benchmark_scoring.py` and is unit-tested
 in `tests/test_benchmark.py` with synthetic timelines.
+
+## 7. Habit-Aware Mode
+
+Off by default. It compares CPU, memory and I/O pressure with what this machine
+usually does at the same local weekday and hour. Turn it on by setting
+`OS_DOCTOR_HABIT_AWARE` to `true` in `config_overrides.json` (the JSON boolean,
+not a string) and restart the daemon.
+
+It reads the `usage_profile` table in `cognios_telemetry.db` (`weekday` with
+0 = Monday, `hour`, `metric`, `mean`, `std`, `samples`). Issue #131 fills that
+table. Until it does, this mode behaves like the plain forest.
+
+Two rules:
+
+- Busy hour: load close to the hour's mean no longer counts against the sample.
+  It can only drop a forest alert.
+- Quiet hour: load far above the hour's mean raises an alert, even if the forest
+  calls it normal. It needs several checks in a row. It is raised once per metric
+  until the load is normal again for as many checks, or a new hour starts. Forest
+  alerts still repeat on every check.
+
+Settings in `config.py`:
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `OS_DOCTOR_HABIT_Z_LIMIT` | 4.0 | standard deviations from the mean that count as unusual |
+| `OS_DOCTOR_HABIT_MIN_SAMPLES` | 7500 | rows needed for an hour (at least 3 different weeks) |
+| `OS_DOCTOR_HABIT_MIN_STD` | 5.0 | smallest spread used, in percentage points |
+| `OS_DOCTOR_HABIT_CHECKS` | 3 | checks in a row for a quiet-hour alert |
+
+Limits:
+
+- Only CPU usage, memory usage and I/O pressure are compared. Gradients, disk,
+  latency and thread features are scored as before.
+- The shipped forests never split on I/O pressure, so for it only the quiet-hour
+  rule has an effect.
+- With the default limits, load less than 20 points from the hour's mean always
+  counts as usual, so a forest alert can also be dropped in a quiet hour if CPU or
+  memory is only that far off.
+- If the hour's mean plus four times its spread is over 100, no value is high enough
+  for a quiet-hour alert.
+- Usual CPU load hides a CPU fault of the same size in that hour.
+- A metric with too few samples, or with a spread of 25 points or more, is
+  ignored for that hour.
 
 # `featuring.py`
 
@@ -269,6 +321,9 @@ This module bridges transactional database storage and in-memory multi-dimension
 - Preprocesses data and scales the feature set while preserving the original raw metrics.
 
 - Computes decision scores and checks for anomaly classification (predict == -1).
+  `score_sample()` does this for one sample, for both the daemon and the
+  benchmark. In habit-aware mode it also applies the rules in section 7 and
+  records `rule` (`forest` or `quiet_hour`) in the alert.
 
 Upon anomaly detection, packages both raw (human-readable) and scaled metric payloads into the alerts table for the LLM explanation layer and dashboard.
 
@@ -278,6 +333,8 @@ Upon anomaly detection, packages both raw (human-readable) and scaled metric pay
 - Rebuilds the top CPU/RAM process table from the alert's metadata and picks the single worst offender.
 - Ranks system metrics by how far they deviate from the baseline (scaled value).
 - Computes the issue label, severity and confidence with fixed rules, so they are consistent every time.
+  A quiet-hour alert is always Medium with 60% confidence, and names the usual
+  value for the hour.
 - Asks an LLM for a one-sentence cause and one suggested action: Groq (`GROQ_API_KEY`, `GROQ_MODEL`), then Gemini (`GEMINI_API_KEY`). If neither answers, `build_rule_based_explanation()` writes the cause from the measured values only.
 - Caches explanations for 5 minutes per (process, issue) so repeated alerts don't re-call the API, and sends a desktop notification for High/Critical diagnoses (rate-limited).
 - Marks malformed alert rows (`skipped = 1` in `alerts`) so they are not re-fetched on every poll cycle.
