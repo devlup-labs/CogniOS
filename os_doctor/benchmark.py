@@ -26,13 +26,19 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-import pandas as pd
 import psutil
 
 import db
 from collectors.layer1_system import collect_layer1_metrics
 from collectors.layer2_process import collect_layer2_metrics
-from config import BASE_DIR, WORKLOADS
+from config import (
+    BASE_DIR,
+    OS_DOCTOR_HABIT_CHECKS,
+    OS_DOCTOR_HABIT_MIN_SAMPLES,
+    OS_DOCTOR_HABIT_MIN_STD,
+    OS_DOCTOR_HABIT_Z_LIMIT,
+    WORKLOADS,
+)
 from os_doctor import alerts_db
 from os_doctor.benchmark_scoring import (
     FAULT_LABELS,
@@ -40,8 +46,9 @@ from os_doctor.benchmark_scoring import (
     score_fault_windows,
 )
 from os_doctor.sustained import SustainedDetector
-from os_doctor.featuring import ML_FEATURES, get_inference_payload_predict
-from os_doctor.i_forest_predict import _load_workload_assets
+from os_doctor.featuring import get_inference_payload_predict
+from os_doctor.habit_profile import PROFILE_METRICS, HabitRules
+from os_doctor.i_forest_predict import _load_workload_assets, score_sample
 
 MB = 1024 * 1024
 FAULT_ORDER = ("cpu", "memory", "disk_io", "processes")
@@ -192,6 +199,10 @@ def build_parser():
                         help="hard time limit for the whole benchmark")
     parser.add_argument("--output-dir", default="benchmark_results",
                         help="directory for benchmark_report.json and .md")
+    parser.add_argument("--usage-profile", default=None,
+                        help="SQLite file with a usage_profile table; also scores the same "
+                             "samples with the habit-aware rules and adds a comparison to "
+                             "the report (opened read-only)")
     return parser
 
 
@@ -223,6 +234,8 @@ def _validate_args(parser, args):
         _check_range(parser, "--cpu-workers", args.cpu_workers, 1, cpu_count)
     if not str(args.output_dir).strip():
         parser.error("--output-dir must not be empty.")
+    if args.usage_profile is not None and not os.path.isfile(args.usage_profile):
+        parser.error(f"--usage-profile is not a file: {args.usage_profile}")
 
 
 def _iso(epoch_seconds):
@@ -411,6 +424,17 @@ def _layer2_loop(db_path, stop_event, errors):
             conn.close()
 
 
+def _alert_entry(now, data):
+    return {
+        "timestamp": now,
+        "detectors": data["detectors"],
+        "triggered_features": data["triggered_features"],
+        "iso": _iso(now),
+        "anomaly_score": float(data["anomaly_score"]),
+        "workload": data["workload_name"],
+    }
+
+
 def _predictor_loop(
     db_path,
     alerts_db_path,
@@ -424,55 +448,39 @@ def _predictor_loop(
     alerts,
     alerts_lock,
     errors,
+    habit=None,
+    habit_alerts=None,
 ):
-    detector = SustainedDetector()
+    """Score like the daemon. With habit, score each sample a second time into habit_alerts."""
+    # One detector per stream: each keeps its own history and cooldown.
+    detector, habit_detector = SustainedDetector(), SustainedDetector()
     while not stop_event.is_set():
         started = time.monotonic()
         try:
             raw_df, _, metadata = get_inference_payload_predict(db_path)
             if raw_df is not None:
-                raw_df = (
-                    raw_df[ML_FEATURES]
-                    .apply(pd.to_numeric, errors="coerce")
-                    .fillna(0.0)
-                )
-                scaled_array = scaler.transform(raw_df.values)
-                anomaly_score = float(model.decision_function(scaled_array)[0])
-                prediction = int(model.predict(scaled_array)[0])
+                sample = (raw_df, model, scaler, workload_id, workload_name, 0.85)
+                anomaly_score, data = score_sample(*sample, detector=detector)
+                anomaly_score = float(anomaly_score)
                 ready_event.set()
-                raw = raw_df.to_dict(orient="records")[0]
-                sources, triggered = detector.evaluate(raw, prediction)
-                if sources:
+                if data is not None:
                     now = time.time()
-                    scaled_df = pd.DataFrame(
-                        scaled_array, columns=ML_FEATURES, index=raw_df.index
-                    )
-                    data = {
-                        "raw": raw,
-                        "detectors": sources,
-                        "triggered_features": triggered,
-                        "scaled": scaled_df.to_dict(orient="records")[0],
-                        "workload_id": workload_id,
-                        "workload_name": workload_name,
-                        "focusos_confidence": 0.85,
-                        "anomaly_score": round(anomaly_score, 4),
-                    }
                     alerts_db.write_to_alerts_table(data, metadata, db_path=alerts_db_path)
                     with alerts_lock:
-                        alerts.append(
-                            {
-                                "timestamp": now,
-                                "detectors": sources,
-                                "triggered_features": triggered,
-                                "iso": _iso(now),
-                                "anomaly_score": round(anomaly_score, 4),
-                                "workload": workload_name,
-                            }
-                        )
+                        alerts.append(_alert_entry(now, data))
                     print(
                         f"[benchmark] alert at {_iso(now)} "
                         f"(score {anomaly_score:.4f}, baseline {workload_name})"
                     )
+                if habit is not None:
+                    _, data = score_sample(*sample, habit=habit, timestamp=metadata.get("timestamp"),
+                                           detector=habit_detector)
+                    if data is not None:
+                        with alerts_lock:
+                            habit_alerts.append(dict(
+                                _alert_entry(time.time(), data), rule=data["rule"],
+                                unusual_for_hour=data.get("unusual_for_hour", []),
+                            ))
         except Exception as exc:
             _add_error(errors, f"predictor: {exc}")
         elapsed = time.monotonic() - started
@@ -724,6 +732,7 @@ def run_benchmark(args, stop_event=None):
     deadline_monotonic = start_monotonic + args.max_total_seconds
     started_at = _iso(time.time())
     alerts = []
+    habit_alerts = []
     alerts_lock = threading.Lock()
     errors = []
     clean_intervals = []
@@ -741,6 +750,21 @@ def run_benchmark(args, stop_event=None):
         limits = _compute_limits(args, paths["root"])
         limits["memory_rate_mb_s"] = args.memory_rate_mb_s
         limits["disk_rate_mb_s"] = args.disk_rate_mb_s
+
+        habit = None
+        if args.usage_profile:
+            habit = HabitRules(args.usage_profile)
+            usable = len(habit.usual(datetime.now().astimezone()))
+            print(
+                f"[benchmark] usage profile: {usable} of {len(PROFILE_METRICS)} metrics "
+                "usable for the current hour"
+            )
+            if not usable:
+                print(
+                    "[benchmark] warning: without a usable profile the habit-aware "
+                    "results match the forest-only ones.",
+                    file=sys.stderr,
+                )
 
         ready_event = threading.Event()
         threads = [
@@ -771,6 +795,8 @@ def run_benchmark(args, stop_event=None):
                     alerts,
                     alerts_lock,
                     errors,
+                    habit,
+                    habit_alerts,
                 ),
                 name="benchmark-predictor",
                 daemon=True,
@@ -930,6 +956,27 @@ def run_benchmark(args, stop_event=None):
                 "No LLM calls were made; this measures Isolation Forest and sustained alerts.",
             ],
         }
+        if habit is not None:
+            config["usage_profile"] = args.usage_profile
+            report["habit_aware"] = {
+                "settings": {
+                    "z_limit": OS_DOCTOR_HABIT_Z_LIMIT,
+                    "min_samples": OS_DOCTOR_HABIT_MIN_SAMPLES,
+                    "min_std": OS_DOCTOR_HABIT_MIN_STD,
+                    "checks": OS_DOCTOR_HABIT_CHECKS,
+                },
+                "alerts": habit_alerts,
+                "score": score_fault_windows(
+                    windows,
+                    [alert["timestamp"] for alert in habit_alerts],
+                    clean_intervals,
+                    grace_seconds=args.grace_seconds,
+                ),
+            }
+            report["notes"][1] = (
+                "No LLM calls were made; the main results measure the Isolation Forest "
+                "detector only, habit_aware adds the habit-aware rules to it."
+            )
         json_path, md_path = _write_reports(report, args.output_dir)
         overall = score["overall"]
         false_alarms = score["false_alarms"]
@@ -942,6 +989,14 @@ def run_benchmark(args, stop_event=None):
             f"{false_alarms['clean_seconds']:.1f} s clean time "
             f"({false_alarms['false_alarms_per_hour']} per hour)"
         )
+        if habit is not None:
+            habit_score = report["habit_aware"]["score"]
+            print(
+                "[benchmark] habit-aware: detected "
+                f"{habit_score['overall']['detected']}/{habit_score['overall']['fault_runs']}, "
+                f"{habit_score['false_alarms']['false_alarms']} false alarms "
+                f"({habit_score['false_alarms']['false_alarms_per_hour']} per hour)"
+            )
         print(f"[benchmark] reports: {json_path} and {md_path}")
         return 0
 
