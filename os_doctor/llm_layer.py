@@ -5,6 +5,8 @@ import hashlib
 import sqlite3
 from typing import Any, Dict, Optional
 
+import psutil
+
 try:
     from groq import Groq
 except ImportError:
@@ -184,6 +186,12 @@ def determine_issue_label(top_process: Optional[dict], top_metrics: list) -> str
             return "High disk I/O"
         if "net" in worst_name:
             return "Network anomaly"
+        if "cpu_frequency" in worst_name:
+            # A clock-speed change, not load: calling it "High CPU" is wrong
+            # when CPU usage itself is low.
+            return "CPU frequency change"
+        if "context_switch" in worst_name or "nr_running" in worst_name:
+            return "Scheduler congestion"
         if "cpu" in worst_name:
             return "High CPU utilization"
         if "memory" in worst_name:
@@ -274,7 +282,7 @@ def build_prompt(top_process: Optional[dict], top_metrics: list) -> str:
         process_block = "  (no single process stood out this tick)"
 
     metric_lines = "\n".join(
-        f"  - {name}: {raw_value:.2f} (deviation from baseline: {scaled_value:+.2f})"
+        f"  - {name}: {raw_value:.2f} (robust anomaly score: {scaled_value:+.2f}; 0 is typical)"
         for name, raw_value, scaled_value in top_metrics
     ) or "  (no additional metrics available)"
 
@@ -296,11 +304,119 @@ Respond with the JSON object described in your instructions."""
 import requests
 
 OLLAMA_URL = "http://localhost:11434/api/generate"
+OLLAMA_TAGS_URL = "http://localhost:11434/api/tags"
+
+# Which engine produced the last call_llm() answer, e.g. "Ollama (gemma2:2b)";
+# None when nothing answered. Read by process_alert() so the dashboard can say
+# where a diagnosis came from. The LLM daemon runs in a single thread.
+last_llm_source: Optional[str] = None
+# Why the local model was deliberately not used for the last call, if it wasn't.
+last_llm_skip_reason: Optional[str] = None
+
+# Stored as the engine of diagnoses written without any LLM.
+RULE_BASED_ENGINE = "Rule-based (no LLM reachable)"
+
+_ollama_model_cache: Dict[str, Any] = {"checked_at": 0.0, "model": None, "size": 0}
+_OLLAMA_MODEL_CACHE_S = 300
+OLLAMA_PS_URL = "http://localhost:11434/api/ps"
+_last_ollama_call = 0.0
+
+
+def resolve_ollama_model() -> Optional[str]:
+    """Model to use with the local Ollama server, or None if it isn't usable.
+
+    Uses config.OLLAMA_MODEL when it is installed; otherwise the smallest
+    installed model, so a machine that only has e.g. qwen still gets
+    explanations instead of silently falling back to rule-based text.
+    """
+    now = time.time()
+    if now - _ollama_model_cache["checked_at"] < _OLLAMA_MODEL_CACHE_S:
+        return _ollama_model_cache["model"]
+
+    configured = os.environ.get("OLLAMA_MODEL") or getattr(config, "OLLAMA_MODEL", "gemma2:2b")
+    model, size = None, 0
+    try:
+        resp = requests.get(OLLAMA_TAGS_URL, timeout=2)
+        installed = resp.json().get("models", []) if resp.status_code == 200 else []
+        by_name = {m.get("name"): m for m in installed if m.get("name")}
+        # A bare name like "gemma2" means "gemma2:latest" in Ollama.
+        wanted = configured if ":" in configured else f"{configured}:latest"
+        if wanted in by_name:
+            chosen = by_name[wanted]
+        elif installed:
+            chosen = min(installed, key=lambda m: m.get("size") or float("inf"))
+            print(f"[llm_layer] Ollama model '{configured}' is not installed; using '{chosen.get('name')}' instead.")
+        else:
+            chosen = None
+        if chosen:
+            model, size = chosen.get("name"), int(chosen.get("size") or 0)
+    except Exception:
+        model, size = None, 0
+
+    _ollama_model_cache.update(checked_at=now, model=model, size=size)
+    return model
+
+
+def ollama_skip_reason(model: str) -> Optional[str]:
+    """Why the local model must not be used right now, or None if it may be.
+
+    A local model needs GBs of RAM and OS Doctor can alert every few seconds,
+    so calling it on every alert keeps it loaded and can push a laptop into
+    swap, which then raises even more alerts.
+    """
+    min_interval = float(os.environ.get("OLLAMA_MIN_INTERVAL_S") or getattr(config, "OLLAMA_MIN_INTERVAL_S", 300))
+    if time.time() - _last_ollama_call < min_interval:
+        return "rate limit"
+
+    try:
+        resp = requests.get(OLLAMA_PS_URL, timeout=2)
+        loaded = {m.get("name") for m in resp.json().get("models", [])} if resp.status_code == 200 else set()
+    except Exception:
+        loaded = set()
+    if model in loaded:
+        return None  # already in memory, so calling it costs no extra RAM
+
+    min_free = float(os.environ.get("OLLAMA_MIN_FREE_GB") or getattr(config, "OLLAMA_MIN_FREE_GB", 1.0))
+    needed = (_ollama_model_cache.get("size") or 0) + min_free * 1024 ** 3
+    if psutil.virtual_memory().available < needed:
+        return "not enough free memory to load the model"
+    return None
+
+
+def _call_ollama(model: str, user_prompt: str) -> Optional[str]:
+    timeout = float(os.environ.get("OLLAMA_TIMEOUT_S") or getattr(config, "OLLAMA_TIMEOUT_S", 60))
+    payload = {
+        "model": model,
+        "system": SYSTEM_PROMPT,
+        "prompt": user_prompt,
+        "stream": False,
+        "format": "json",
+        # Reasoning models (qwen3, deepseek-r1) otherwise think for minutes
+        # before answering on a laptop CPU.
+        "think": False,
+        # Free the RAM soon after instead of Ollama's default 5 minutes.
+        "keep_alive": os.environ.get("OLLAMA_KEEP_ALIVE") or getattr(config, "OLLAMA_KEEP_ALIVE", "1m"),
+        "options": {"temperature": 0.2},
+    }
+    resp = requests.post(OLLAMA_URL, json=payload, timeout=timeout)
+    if resp.status_code == 400 and "think" in resp.text.lower():
+        # Older Ollama versions or models that reject the "think" option.
+        retry_payload = {k: v for k, v in payload.items() if k != "think"}
+        resp = requests.post(OLLAMA_URL, json=retry_payload, timeout=timeout)
+    if resp.status_code == 200:
+        return resp.json().get("response") or None
+    print(f"[llm_layer] Ollama '{model}' returned HTTP {resp.status_code}: {resp.text[:200]}")
+    return None
+
 
 def call_llm(user_prompt: str, retries: int = 2) -> Optional[str]:
     """
     Calls Groq API as primary engine, with fallback models and optional Gemini/Ollama.
+    Sets last_llm_source to the engine that answered.
     """
+    global last_llm_source, last_llm_skip_reason, _last_ollama_call
+    last_llm_source = None
+    last_llm_skip_reason = None
     # 1. Primary: Groq API
     effective_groq_key = (
         os.environ.get("GROQ_API_KEY")
@@ -332,6 +448,7 @@ def call_llm(user_prompt: str, retries: int = 2) -> Optional[str]:
                     )
                     text = completion.choices[0].message.content
                     if text and text.strip():
+                        last_llm_source = f"Groq ({m})"
                         return text.strip()
                 except Exception as exc:
                     err_s = str(exc).lower()
@@ -348,6 +465,7 @@ def call_llm(user_prompt: str, retries: int = 2) -> Optional[str]:
                             )
                             text = completion.choices[0].message.content
                             if text and text.strip():
+                                last_llm_source = f"Groq ({m})"
                                 return text.strip()
                         except Exception:
                             pass
@@ -375,28 +493,28 @@ def call_llm(user_prompt: str, retries: int = 2) -> Optional[str]:
                         max_output_tokens=200,
                     ),
                 )
-                return getattr(response, "text", None)
+                text = getattr(response, "text", None)
+                if text:
+                    last_llm_source = f"Gemini ({GEMMA_MODEL})"
+                return text
             except Exception as e:
                 last_error = e
                 time.sleep(1.5 * (attempt + 1))
         print(f"[llm_layer] Gemini fallback failed: {last_error}")
 
     # 3. Tertiary fallback: local Ollama server if running
-    try:
-        payload = {
-            "model": "gemma2:2b",
-            "system": SYSTEM_PROMPT,
-            "prompt": user_prompt,
-            "stream": False,
-            "options": {"temperature": 0.2},
-        }
-        resp = requests.post(OLLAMA_URL, json=payload, timeout=5)
-        if resp.status_code == 200:
-            text = resp.json().get("response", "")
+    model = resolve_ollama_model()
+    skip_reason = ollama_skip_reason(model) if model else None
+    last_llm_skip_reason = f"local LLM skipped: {skip_reason}" if skip_reason else None
+    if model and skip_reason is None:
+        _last_ollama_call = time.time()
+        try:
+            text = _call_ollama(model, user_prompt)
             if text:
+                last_llm_source = f"Ollama ({model})"
                 return text
-    except Exception:
-        pass
+        except Exception as exc:
+            print(f"[llm_layer] Ollama '{model}' failed: {exc}")
 
     return None
 
@@ -432,6 +550,14 @@ _ACTION_BY_ISSUE = {
     "High disk I/O": "Find the process doing heavy reads/writes (e.g. iotop) and pause it if it is not urgent.",
     "Network anomaly": "Check connectivity and which process is using the network; retransmits point to a poor link.",
     "Scheduler congestion": "Too many runnable tasks for the cores; reduce parallel jobs or deprioritise background work.",
+    "CPU frequency change": "Usually power management (battery saver, thermal limits); check the power profile and temperatures if the system feels slow.",
+}
+
+# Used instead of _ACTION_BY_ISSUE when no single process stood out, so the
+# action never points at "that process" when there isn't one.
+_SYSTEM_WIDE_ACTION_BY_ISSUE = {
+    "High CPU utilization": "No single process is responsible: check overall load with top or htop and any background jobs (updates, indexing, builds).",
+    "High memory utilization": "No single process is responsible: check total memory use with free -h and close applications you don't need.",
 }
 
 
@@ -452,17 +578,22 @@ def build_rule_based_explanation(issue: str, top_process: Optional[dict], top_me
         cause = "No single process stood out; the anomaly is system-wide"
 
     if top_metrics:
+        # `scaled` is the RobustScaler output, (value - median) / IQR, not a
+        # difference from the baseline; where training data had no spread the
+        # IQR is 1, so the score would just repeat the raw value as a "delta".
         details = ", ".join(
-            f"{name} = {raw:.2f} ({scaled:+.1f} from baseline)"
+            f"{name} = {raw:.2f} (anomaly score {scaled:+.1f}, typical is 0)"
             for name, raw, scaled in top_metrics[:3]
         )
         cause += f". Most unusual system metrics: {details}."
     else:
         cause += "."
 
-    action = _ACTION_BY_ISSUE.get(
-        issue, "Review the processes and metrics above; no LLM was available for a detailed explanation."
-    )
+    default_action = "Review the processes and metrics above; no LLM was available for a detailed explanation."
+    if top_process:
+        action = _ACTION_BY_ISSUE.get(issue, default_action)
+    else:
+        action = _SYSTEM_WIDE_ACTION_BY_ISSUE.get(issue) or _ACTION_BY_ISSUE.get(issue, default_action)
     return {"cause": cause, "suggested_action": action}
 
 
@@ -481,6 +612,7 @@ def init_diagnoses_table(conn):
             suggested_action  TEXT,
             confidence        REAL,
             created_at        TEXT DEFAULT CURRENT_TIMESTAMP,
+            engine            TEXT,
             FOREIGN KEY (alert_id) REFERENCES {ALERTS_TABLE_NAME}(id)
         )
     ''')
@@ -489,7 +621,7 @@ def init_diagnoses_table(conn):
     cols = {row[1] for row in cursor.fetchall()}
     for col, col_type in [("issue", "TEXT"), ("cause", "TEXT"), ("severity", "TEXT"),
                           ("suggested_action", "TEXT"), ("confidence", "REAL"),
-                          ("created_at", "TEXT DEFAULT CURRENT_TIMESTAMP")]:
+                          ("created_at", "TEXT DEFAULT CURRENT_TIMESTAMP"), ("engine", "TEXT")]:
         if col not in cols:
             try:
                 conn.execute(f"ALTER TABLE {DIAGNOSES_TABLE_NAME} ADD COLUMN {col} {col_type}")
@@ -504,8 +636,8 @@ _last_doctor_alert_time = 0.0
 def write_diagnosis(conn, alert_id, diagnosis):
     conn.execute(
         f"""INSERT INTO {DIAGNOSES_TABLE_NAME}
-            (alert_id, issue, cause, severity, suggested_action, confidence)
-            VALUES (?, ?, ?, ?, ?, ?)""",
+            (alert_id, issue, cause, severity, suggested_action, confidence, engine)
+            VALUES (?, ?, ?, ?, ?, ?, ?)""",
         (
             alert_id,
             diagnosis.get("issue"),
@@ -513,6 +645,7 @@ def write_diagnosis(conn, alert_id, diagnosis):
             diagnosis.get("severity"),
             diagnosis.get("suggested_action"),
             diagnosis.get("confidence"),
+            diagnosis.get("engine"),
         ),
     )
     conn.commit()
@@ -587,8 +720,12 @@ def process_alert(conn, alert_id, metadata_json, data_json):
         if raw_response is None:
             # No LLM reachable: explain from the measured values instead.
             llm_fields = build_rule_based_explanation(issue, top_process, top_metrics)
+            llm_fields["engine"] = (
+                f"Rule-based ({last_llm_skip_reason})" if last_llm_skip_reason else RULE_BASED_ENGINE
+            )
         else:
             llm_fields = parse_llm_response(raw_response)
+            llm_fields["engine"] = last_llm_source or "LLM"
         if raw_response is not None:
             # Only cache genuine successes — a failed call shouldn't be
             # "remembered" as the explanation for the whole cooldown window;
@@ -601,6 +738,7 @@ def process_alert(conn, alert_id, metadata_json, data_json):
         "severity": severity,
         "suggested_action": llm_fields.get("suggested_action"),
         "confidence": confidence,
+        "engine": llm_fields.get("engine"),
     }
 
     write_diagnosis(conn, alert_id, diagnosis)

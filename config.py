@@ -76,6 +76,16 @@ RULE_SCORE_WEIGHT_PERSISTENCE = 0.10  # weight for temporal persistence
 
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
 GROQ_MODEL = os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b")
+# Local Ollama fallback for OS Doctor. If this model isn't installed, the
+# smallest installed model is used instead.
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "gemma2:2b")
+OLLAMA_TIMEOUT_S = float(os.getenv("OLLAMA_TIMEOUT_S", "60"))
+# A local model takes GBs of RAM, and OS Doctor can raise an alert every few
+# seconds: limit how often it's used, unload it soon after, and never load it
+# when that would leave less than OLLAMA_MIN_FREE_GB of memory available.
+OLLAMA_MIN_INTERVAL_S = float(os.getenv("OLLAMA_MIN_INTERVAL_S", "300"))
+OLLAMA_KEEP_ALIVE = os.getenv("OLLAMA_KEEP_ALIVE", "1m")
+OLLAMA_MIN_FREE_GB = float(os.getenv("OLLAMA_MIN_FREE_GB", "1.0"))
 BLACKBOX_CHAT_HISTORY_MAX_EXCHANGES = int(
     os.getenv("BLACKBOX_CHAT_HISTORY_MAX_EXCHANGES", "10")
 )

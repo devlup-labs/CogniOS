@@ -135,10 +135,14 @@ def run_layer1_loop(stop_event):
         )
 
     tick = 0
+    # Sample once per second: sleep only for what's left of the second, so the
+    # time spent collecting and writing (~0.3 s) doesn't stretch it to ~1.3 s.
+    next_tick = time.monotonic()
 
     try:
         while not stop_event.is_set():
             tick += 1
+            next_tick += 1.0
             try:
                 metrics = collect_layer1_metrics()
 
@@ -201,7 +205,13 @@ def run_layer1_loop(stop_event):
             except Exception as e:
                 logger.error(f"Error collecting or writing metrics: {e}")
 
-            time.sleep(1)
+            remaining = next_tick - time.monotonic()
+            if remaining > 0:
+                time.sleep(remaining)
+            else:
+                # A slow tick (e.g. a stalled disk): start a fresh schedule
+                # instead of firing back-to-back samples to catch up.
+                next_tick = time.monotonic()
 
     finally:
         logger.info("Stopping Layer 1 collection. Shutting down gracefully...")
