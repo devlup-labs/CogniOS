@@ -134,6 +134,25 @@ def _read_tcp_retrans():
         return None
 
 
+def _count_sockets(proto):
+    # Same counts as psutil.net_connections(kind="inet"), which reads these
+    # files too but also scans every process's open files to find socket
+    # owners. We only need the counts, so read the tables directly (~10x cheaper).
+    total = 0
+    found = False
+    for suffix in ("", "6"):
+        try:
+            with open(f"/proc/net/{proto}{suffix}") as f:
+                total += max(0, sum(1 for _ in f) - 1)  # minus the header line
+            found = True
+        except OSError:
+            continue  # e.g. no IPv6 table on this machine; the other one still counts
+    if not found:
+        _warn_once(f"net_{proto}", f"/proc/net/{proto} not readable; udp_tcp_ratio uses its default.")
+        return None
+    return total
+
+
 def _read_system_open_fds():
     # /proc/sys/fs/file-nr: "<allocated> <free> <max>"
     try:
@@ -420,15 +439,11 @@ def collect_layer1_metrics():
     system_open_fds = _read_system_open_fds()
 
     # Calculate UDP/TCP Ratio for FocusOS
-    import socket
     udp_tcp_ratio = 0.10
-    try:
-        conns = psutil.net_connections(kind='inet')
-        tcp_count = sum(1 for c in conns if c.type == socket.SOCK_STREAM)
-        udp_count = sum(1 for c in conns if c.type == socket.SOCK_DGRAM)
+    tcp_count = _count_sockets("tcp")
+    udp_count = _count_sockets("udp")
+    if tcp_count is not None and udp_count is not None:
         udp_tcp_ratio = float(round(udp_count / max(1, tcp_count), 4))
-    except (psutil.AccessDenied, PermissionError):
-        pass
     return {
         "timestamp": timestamp,
         "cpu_usage_percent": cpu_usage_percent,

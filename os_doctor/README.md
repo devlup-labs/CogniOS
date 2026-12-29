@@ -6,7 +6,7 @@
 
 ## 1. Introduction
 
-OSDoctor is an intelligent observability system that continuously monitors operating system telemetry, detects abnormal system behavior using machine learning (Isolation Forest), identifies the likely root cause with an LLM (Groq, falling back to Gemini, then a local Ollama, then a rule-based explanation that needs no LLM), and explains issues in clear natural language. Its objective is to answer the question: *"Why is my laptop slow right now?"*
+OSDoctor is an intelligent observability system that continuously monitors operating system telemetry, detects abnormal system behavior using machine learning (Isolation Forest), identifies the likely root cause with an LLM (Groq, falling back to Gemini, then a rule-based explanation that needs no LLM), and explains issues in clear natural language. Its objective is to answer the question: *"Why is my laptop slow right now?"*
 
 ---
 
@@ -47,7 +47,7 @@ Isolation Forest Predictor (i_forest_predict.py)
                │
                ▼
         LLM Explanation Layer (llm_layer.py)
-        [Groq → Gemini → local Ollama → rule-based fallback]
+        [Groq → Gemini → rule-based fallback]
                │
                ▼
          alerts.db (diagnoses table)
@@ -259,5 +259,5 @@ Upon anomaly detection, packages both raw (human-readable) and scaled metric pay
 - Rebuilds the top CPU/RAM process table from the alert's metadata and picks the single worst offender.
 - Ranks system metrics by how far they deviate from the baseline (scaled value).
 - Computes the issue label, severity and confidence with fixed rules, so they are consistent every time.
-- Asks an LLM for a one-sentence cause and one suggested action: Groq (`GROQ_API_KEY`, `GROQ_MODEL`), then Gemini (`GEMINI_API_KEY`), then a local Ollama. If none answers, `build_rule_based_explanation()` writes the cause from the measured values only.
+- Asks an LLM for a one-sentence cause and one suggested action: Groq (`GROQ_API_KEY`, `GROQ_MODEL`), then Gemini (`GEMINI_API_KEY`). If neither answers, `build_rule_based_explanation()` writes the cause from the measured values only.
 - Caches explanations for 5 minutes per (process, score) so repeated alerts don't re-call the API, and sends a desktop notification for High/Critical diagnoses (rate-limited).

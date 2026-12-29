@@ -77,7 +77,7 @@ out, base "cause" on the system-level metrics instead and say so plainly.
 
 
 # ---------------------------------------------------------------------------
-# Process <-> metric correlation (unchanged from the Ollama version)
+# Process <-> metric correlation
 # ---------------------------------------------------------------------------
 
 def build_process_table(metadata_row: dict, raw_row: dict) -> list:
@@ -184,6 +184,12 @@ def determine_issue_label(top_process: Optional[dict], top_metrics: list) -> str
             return "High disk I/O"
         if "net" in worst_name:
             return "Network anomaly"
+        if "cpu_frequency" in worst_name:
+            # A clock-speed change, not load: calling it "High CPU" is wrong
+            # when CPU usage itself is low.
+            return "CPU frequency change"
+        if "context_switch" in worst_name or "nr_running" in worst_name:
+            return "Scheduler congestion"
         if "cpu" in worst_name:
             return "High CPU utilization"
         if "memory" in worst_name:
@@ -274,7 +280,7 @@ def build_prompt(top_process: Optional[dict], top_metrics: list) -> str:
         process_block = "  (no single process stood out this tick)"
 
     metric_lines = "\n".join(
-        f"  - {name}: {raw_value:.2f} (deviation from baseline: {scaled_value:+.2f})"
+        f"  - {name}: {raw_value:.2f} (robust anomaly score: {scaled_value:+.2f}; 0 is typical)"
         for name, raw_value, scaled_value in top_metrics
     ) or "  (no additional metrics available)"
 
@@ -293,14 +299,22 @@ Respond with the JSON object described in your instructions."""
 # LLM Diagnosis: Groq API (Primary) with multi-model fallback & optional Gemini
 # ---------------------------------------------------------------------------
 
-import requests
+# Which engine produced the last call_llm() answer, e.g. "Groq (llama-3.3-70b)";
+# None when nothing answered. Read by process_alert() so the dashboard can say
+# where a diagnosis came from. The LLM daemon runs in a single thread.
+last_llm_source: Optional[str] = None
 
-OLLAMA_URL = "http://localhost:11434/api/generate"
+# Stored as the engine of diagnoses written without any LLM.
+RULE_BASED_ENGINE = "Rule-based (no LLM reachable)"
+
 
 def call_llm(user_prompt: str, retries: int = 2) -> Optional[str]:
     """
-    Calls Groq API as primary engine, with fallback models and optional Gemini/Ollama.
+    Calls Groq API as primary engine, with fallback models and optional Gemini.
+    Sets last_llm_source to the engine that answered.
     """
+    global last_llm_source
+    last_llm_source = None
     # 1. Primary: Groq API
     effective_groq_key = (
         os.environ.get("GROQ_API_KEY")
@@ -332,6 +346,7 @@ def call_llm(user_prompt: str, retries: int = 2) -> Optional[str]:
                     )
                     text = completion.choices[0].message.content
                     if text and text.strip():
+                        last_llm_source = f"Groq ({m})"
                         return text.strip()
                 except Exception as exc:
                     err_s = str(exc).lower()
@@ -348,6 +363,7 @@ def call_llm(user_prompt: str, retries: int = 2) -> Optional[str]:
                             )
                             text = completion.choices[0].message.content
                             if text and text.strip():
+                                last_llm_source = f"Groq ({m})"
                                 return text.strip()
                         except Exception:
                             pass
@@ -375,28 +391,14 @@ def call_llm(user_prompt: str, retries: int = 2) -> Optional[str]:
                         max_output_tokens=200,
                     ),
                 )
-                return getattr(response, "text", None)
+                text = getattr(response, "text", None)
+                if text:
+                    last_llm_source = f"Gemini ({GEMMA_MODEL})"
+                return text
             except Exception as e:
                 last_error = e
                 time.sleep(1.5 * (attempt + 1))
         print(f"[llm_layer] Gemini fallback failed: {last_error}")
-
-    # 3. Tertiary fallback: local Ollama server if running
-    try:
-        payload = {
-            "model": "gemma2:2b",
-            "system": SYSTEM_PROMPT,
-            "prompt": user_prompt,
-            "stream": False,
-            "options": {"temperature": 0.2},
-        }
-        resp = requests.post(OLLAMA_URL, json=payload, timeout=5)
-        if resp.status_code == 200:
-            text = resp.json().get("response", "")
-            if text:
-                return text
-    except Exception:
-        pass
 
     return None
 
@@ -432,13 +434,21 @@ _ACTION_BY_ISSUE = {
     "High disk I/O": "Find the process doing heavy reads/writes (e.g. iotop) and pause it if it is not urgent.",
     "Network anomaly": "Check connectivity and which process is using the network; retransmits point to a poor link.",
     "Scheduler congestion": "Too many runnable tasks for the cores; reduce parallel jobs or deprioritise background work.",
+    "CPU frequency change": "Usually power management (battery saver, thermal limits); check the power profile and temperatures if the system feels slow.",
+}
+
+# Used instead of _ACTION_BY_ISSUE when no single process stood out, so the
+# action never points at "that process" when there isn't one.
+_SYSTEM_WIDE_ACTION_BY_ISSUE = {
+    "High CPU utilization": "No single process is responsible: check overall load with top or htop and any background jobs (updates, indexing, builds).",
+    "High memory utilization": "No single process is responsible: check total memory use with free -h and close applications you don't need.",
 }
 
 
 def build_rule_based_explanation(issue: str, top_process: Optional[dict], top_metrics: list) -> dict:
     """Plain-language cause/action built only from measured values.
 
-    Used when no LLM (Groq, Gemini or local Ollama) is reachable, so OS Doctor
+    Used when no LLM (Groq or Gemini) is reachable, so OS Doctor
     stays useful without an API key and never invents numbers.
     """
     if top_process:
@@ -452,17 +462,22 @@ def build_rule_based_explanation(issue: str, top_process: Optional[dict], top_me
         cause = "No single process stood out; the anomaly is system-wide"
 
     if top_metrics:
+        # `scaled` is the RobustScaler output, (value - median) / IQR, not a
+        # difference from the baseline; where training data had no spread the
+        # IQR is 1, so the score would just repeat the raw value as a "delta".
         details = ", ".join(
-            f"{name} = {raw:.2f} ({scaled:+.1f} from baseline)"
+            f"{name} = {raw:.2f} (anomaly score {scaled:+.1f}, typical is 0)"
             for name, raw, scaled in top_metrics[:3]
         )
         cause += f". Most unusual system metrics: {details}."
     else:
         cause += "."
 
-    action = _ACTION_BY_ISSUE.get(
-        issue, "Review the processes and metrics above; no LLM was available for a detailed explanation."
-    )
+    default_action = "Review the processes and metrics above; no LLM was available for a detailed explanation."
+    if top_process:
+        action = _ACTION_BY_ISSUE.get(issue, default_action)
+    else:
+        action = _SYSTEM_WIDE_ACTION_BY_ISSUE.get(issue) or _ACTION_BY_ISSUE.get(issue, default_action)
     return {"cause": cause, "suggested_action": action}
 
 
@@ -481,6 +496,7 @@ def init_diagnoses_table(conn):
             suggested_action  TEXT,
             confidence        REAL,
             created_at        TEXT DEFAULT CURRENT_TIMESTAMP,
+            engine            TEXT,
             FOREIGN KEY (alert_id) REFERENCES {ALERTS_TABLE_NAME}(id)
         )
     ''')
@@ -489,7 +505,7 @@ def init_diagnoses_table(conn):
     cols = {row[1] for row in cursor.fetchall()}
     for col, col_type in [("issue", "TEXT"), ("cause", "TEXT"), ("severity", "TEXT"),
                           ("suggested_action", "TEXT"), ("confidence", "REAL"),
-                          ("created_at", "TEXT DEFAULT CURRENT_TIMESTAMP")]:
+                          ("created_at", "TEXT DEFAULT CURRENT_TIMESTAMP"), ("engine", "TEXT")]:
         if col not in cols:
             try:
                 conn.execute(f"ALTER TABLE {DIAGNOSES_TABLE_NAME} ADD COLUMN {col} {col_type}")
@@ -504,8 +520,8 @@ _last_doctor_alert_time = 0.0
 def write_diagnosis(conn, alert_id, diagnosis):
     conn.execute(
         f"""INSERT INTO {DIAGNOSES_TABLE_NAME}
-            (alert_id, issue, cause, severity, suggested_action, confidence)
-            VALUES (?, ?, ?, ?, ?, ?)""",
+            (alert_id, issue, cause, severity, suggested_action, confidence, engine)
+            VALUES (?, ?, ?, ?, ?, ?, ?)""",
         (
             alert_id,
             diagnosis.get("issue"),
@@ -513,6 +529,7 @@ def write_diagnosis(conn, alert_id, diagnosis):
             diagnosis.get("severity"),
             diagnosis.get("suggested_action"),
             diagnosis.get("confidence"),
+            diagnosis.get("engine"),
         ),
     )
     conn.commit()
@@ -587,8 +604,10 @@ def process_alert(conn, alert_id, metadata_json, data_json):
         if raw_response is None:
             # No LLM reachable: explain from the measured values instead.
             llm_fields = build_rule_based_explanation(issue, top_process, top_metrics)
+            llm_fields["engine"] = RULE_BASED_ENGINE
         else:
             llm_fields = parse_llm_response(raw_response)
+            llm_fields["engine"] = last_llm_source or "LLM"
         if raw_response is not None:
             # Only cache genuine successes — a failed call shouldn't be
             # "remembered" as the explanation for the whole cooldown window;
@@ -601,6 +620,7 @@ def process_alert(conn, alert_id, metadata_json, data_json):
         "severity": severity,
         "suggested_action": llm_fields.get("suggested_action"),
         "confidence": confidence,
+        "engine": llm_fields.get("engine"),
     }
 
     write_diagnosis(conn, alert_id, diagnosis)

@@ -3,9 +3,10 @@
 import streamlit as st
 import plotly.graph_objects as go
 import dashboard.data_provider as dp
+from dashboard.views.live_fragment import live_fragment
 import psutil
 
-@st.fragment(run_every=1)
+@live_fragment
 def render():
     metrics = dp.get_live_system_metrics()
     
@@ -13,7 +14,7 @@ def render():
     mem_pct = float(metrics.get('memory_pct', 0.0))
     mem_used = float(metrics.get('memory_used_gb', 0.0))
     mem_total = float(metrics.get('memory_total_gb', 0.0))
-    mem_avail = max(0.0, round(mem_total - mem_used, 1))
+    mem_avail = max(0.0, float(metrics.get('memory_available_gb', mem_total - mem_used)))
     
     disk_read = float(metrics.get('disk_read_mb', 0.0))
     disk_write = float(metrics.get('disk_write_mb', 0.0))
