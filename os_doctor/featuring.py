@@ -328,6 +328,12 @@ def scale_features(ml_features_df, scaler):
         index=ml_features_df.index,
     )
 
+def count_rows(cursor, table, limit):
+    """Number of rows in the table, but stop counting at limit."""
+    cursor.execute(f"SELECT COUNT(*) FROM (SELECT 1 FROM {table} LIMIT ?)", (limit,))
+    return cursor.fetchone()[0]
+
+
 def get_inference_payload_predict(db_path, scaler=None):
     """
     Centralized orchestration function called by the main daemon loop.
@@ -349,10 +355,8 @@ def get_inference_payload_predict(db_path, scaler=None):
         conn = sqlite3.connect(db_path)
         conn.execute("PRAGMA journal_mode=WAL;")
         cursor = conn.cursor()
-        cursor.execute("SELECT COUNT(*) FROM layer2_proc;")
-        row_count_layer2 = cursor.fetchone()[0]
-        cursor.execute("SELECT COUNT(*) FROM layer1_sys;")
-        row_count_layer1 = cursor.fetchone()[0]
+        row_count_layer2 = count_rows(cursor, "layer2_proc", 24)
+        row_count_layer1 = count_rows(cursor, "layer1_sys", 120)
  
         if row_count_layer1 < 120 or row_count_layer2 < 24:
             print(f"Pipeline Warm-up Phase: {row_count_layer1}/120 records collected. Skipping tick.")
@@ -396,10 +400,8 @@ def get_inference_payload_train(db_path, scaler=None):
         conn = sqlite3.connect(db_path)
         conn.execute("PRAGMA journal_mode=WAL;")
         cursor = conn.cursor()
-        cursor.execute("SELECT COUNT(*) FROM layer2_proc;")
-        row_count_layer2 = cursor.fetchone()[0]
-        cursor.execute("SELECT COUNT(*) FROM layer1_sys;")
-        row_count_layer1 = cursor.fetchone()[0]
+        row_count_layer2 = count_rows(cursor, "layer2_proc", 24)
+        row_count_layer1 = count_rows(cursor, "layer1_sys", 120)
         
         if row_count_layer1 < 120 or row_count_layer2 < 24:
             print(f"Pipeline Warm-up Phase: {row_count_layer1}/120 records collected. Skipping tick.")

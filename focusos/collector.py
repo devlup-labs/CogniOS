@@ -18,7 +18,7 @@ def collect_snapshot(conn):
 	conn.row_factory = sqlite3.Row
 	cursor = conn.cursor()
 	
-	cursor.execute("SELECT timestamp, cpu_usage_percent, memory_percent, net_rate_mb_s, total_processes, process_data, num_threads FROM layer1_sys ORDER BY timestamp DESC LIMIT 1")
+	cursor.execute("SELECT timestamp, cpu_usage_percent, memory_percent, net_rate_mb_s, total_processes, process_data, num_threads FROM layer1_sys ORDER BY id DESC LIMIT 1")
 	row = cursor.fetchone()
 	result_dict = {}
 	if row is not None:
