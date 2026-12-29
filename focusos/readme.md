@@ -364,7 +364,7 @@ cur.execute("""
 def generate_explanation(prediction: str, confidence: float, top_features: dict) -> str
 ```
 
-**Purpose:** Builds a structured JSON prompt from the workload prediction and top XGBoost feature importances, then sends it to the configured LLM (Ollama local or API). Returns a 2-sentence plain-English explanation of why the current workload was detected. Result is displayed on the dashboard.
+**Purpose:** Builds a structured JSON prompt from the workload prediction and top XGBoost feature importances, then sends it to the configured LLM API (Gemma 4, then Gemini, then a template fallback). Returns a 2-sentence plain-English explanation of why the current workload was detected. Result is displayed on the dashboard.
 
 ```python
 prompt = {

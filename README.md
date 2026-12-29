@@ -146,7 +146,7 @@ Gathers low-overhead telemetry directly from the Linux kernel and `psutil`:
 ### 2. OS Doctor (`os_doctor/`)
 Detects and explains performance anomalies relative to the user's current activity:
 - **Workload-Specific Isolation Forests (`i_forest_predict.py`)**: Dynamically switches between Isolation Forest models and `RobustScaler` baselines (`idle`, `browsing`, `coding`, `gaming`) based on FocusOS's live workload classification. `browsing`, `coding` and `gaming` are committed; train `idle` (or retrain any baseline on your own machine) with `collect_training.py` and `i_forest_train.py` — see [`os_doctor/README.md`](os_doctor/README.md). A missing baseline falls back to `coding`.
-- **LLM Diagnosis with Rule-Based Fallback (`llm_layer.py`)**: Correlates the worst-offending process (`CPU peak %` or `RAM peak MB`) with the most deviant system metrics (in IQR units) and asks **Groq** (then Gemini, then a local Ollama) for a root cause and remediation. Severity and confidence are computed deterministically; if no LLM is reachable, the explanation is built from the measured values alone.
+- **LLM Diagnosis with Rule-Based Fallback (`llm_layer.py`)**: Correlates the worst-offending process (`CPU peak %` or `RAM peak MB`) with the most deviant system metrics (in IQR units) and asks **Groq** (then Gemini) for a root cause and remediation. Severity and confidence are computed deterministically; if no LLM is reachable, the explanation is built from the measured values alone.
 
 ### 3. FocusOS (`focusos/`)
 Classifies active workloads and adapts Linux process scheduling priorities:
@@ -227,7 +227,7 @@ CogniOS/
 | **Storage Engine** | SQLite 3 in Write-Ahead Logging (`WAL`) mode |
 | **Workload Classification** | XGBoost, scikit-learn, Deterministic Rule Attribution |
 | **Anomaly Detection** | Workload-Specific Isolation Forests & `RobustScaler` (scikit-learn, joblib) |
-| **AI Explainability & Synthesis** | Groq Cloud API (model set by `GROQ_MODEL`) with Gemini / Ollama fallback and a no-LLM rule-based fallback |
+| **AI Explainability & Synthesis** | Groq Cloud API (model set by `GROQ_MODEL`) with Gemini fallback and a no-LLM rule-based fallback |
 | **Frontend & Desktop UI** | Streamlit, Plotly, PySide6 (`QtWebEngineWidgets`) |
 | **System Integration** | `systemd` user service, `os.setpriority`, `libnotify` (`notify-send`) |
 
