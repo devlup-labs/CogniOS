@@ -177,14 +177,15 @@ This module bridges transactional database storage and in-memory multi-dimension
 - **Description:** Queries the SQLite database safely in WAL mode to extract the latest rolling historical sliding window of system telemetry rows.
 - **Input:**
   - `DB_PATH` (str): Absolute path to the centralized SQLite database.
-  - `window_size` (int): Number of historical rows to fetch (default: 120 samples / 2 minutes).
+  - `window_size` (int): Number of historical rows to fetch (default: 150).
+- **Time gaps:** Only rows after the last pause longer than `OS_DOCTOR_MAX_GAP_SEC` (10 s) and from the last `OS_DOCTOR_WINDOW_SEC` (150 s) are used. After a suspend, reboot or daemon restart, inference is skipped until there are `OS_DOCTOR_WARMUP_SEC` (120 s) of new telemetry. The values are in `config.py`.
 - **Output:** `sys_vec` (pd.DataFrame): Single-row vector containing rolling averages, gradients, and scaled system telemetry metrics.
 
 ---
 
 ### 2. `extract_and_engineer_processes`
 
-- **Description:** Queries process telemetry to extract historical sliding windows of top process CPU and RAM metrics.
+- **Description:** Queries process telemetry to extract historical sliding windows of top process CPU and RAM metrics. The top-5 slots can hold a different process on every tick, so there are no gradients per slot.
 - **Input:**
   - `DB_PATH` (str): Absolute path to centralized SQLite database.
   - `window_size` (int): Number of historical process samples to fetch (default: 24 samples).

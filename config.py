@@ -19,6 +19,9 @@ ALERTS_TABLE_NAME = "alerts"
 OS_DOCTOR_MODELS_DIR = os.path.join(BASE_DIR, "os_doctor", "models")
 MODEL_PATH = os.path.join(OS_DOCTOR_MODELS_DIR, "iso_forest_model.joblib")
 SCALER_PATH = os.path.join(OS_DOCTOR_MODELS_DIR, "robust_scaler.joblib")
+OS_DOCTOR_WINDOW_SEC = 150  # telemetry used as the baseline
+OS_DOCTOR_MAX_GAP_SEC = 10  # a longer pause between two rows means a suspend, reboot or restart
+OS_DOCTOR_WARMUP_SEC = 120  # telemetry needed after such a gap before inference continues
 
 # Workload-specific baselines.
 # Integer ID -> { name, table, model_path, scaler_path }

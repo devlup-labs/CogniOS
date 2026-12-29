@@ -9,6 +9,7 @@ import pandas as pd
 from sklearn.preprocessing import RobustScaler
 import joblib
 
+import config
 # single source of truth for where the fitted scaler lives (absolute path)
 from config import DB_PATH
 
@@ -100,7 +101,23 @@ def _to_epoch_seconds(iso_text):
         return float("nan")
 
 
-def extract_and_engineer_sys(db_path, window_size=120):
+def _current_window(df_sys, epoch):
+    """The rows after the last long gap and inside the time window, or no rows during warm-up."""
+    # cumsum() gives the rows after each gap a new number.
+    session = (epoch.diff().abs() > config.OS_DOCTOR_MAX_GAP_SEC).cumsum()
+    age = epoch.iloc[-1] - epoch
+    current = (session == session.iloc[-1]) & (age <= config.OS_DOCTOR_WINDOW_SEC)
+    covered = age[current].max()
+    # Seconds, not rows: under load the rows are further apart.
+    if not covered >= config.OS_DOCTOR_WARMUP_SEC:
+        print(f"Pipeline Warm-up Phase: {covered:.0f}/{config.OS_DOCTOR_WARMUP_SEC} seconds "
+              "of telemetry since the last gap.")
+        return df_sys.iloc[:0]
+    return df_sys[current].reset_index(drop=True)
+
+
+def extract_and_engineer_sys(db_path, window_size=config.OS_DOCTOR_WINDOW_SEC):
+    # Rows are at least one second apart, so window_size rows always cover the time window.
     source_cols = sorted(set(_LATEST_VALUE_FEATURES) | set(_GRADIENT_FEATURES) | set(_DEVIATION_FEATURES))
     # ORDER BY id (insert order), not timestamp: a backwards clock jump (NTP)
     # would otherwise shuffle the rows.
@@ -124,6 +141,10 @@ def extract_and_engineer_sys(db_path, window_size=120):
     # Data comes back newest-first (DESC); flip to chronological order so
     # diff()/rolling() see the correct time direction and .iloc[-1] is "now".
     df_sys = df_sys.iloc[::-1].reset_index(drop=True)
+    epoch = df_sys['timestamp'].map(_to_epoch_seconds)
+    df_sys = _current_window(df_sys, epoch)
+    if df_sys.empty:
+        return pd.DataFrame()
 
     # All-NULL columns load as dtype=object with None; coerce to numeric (NaN).
     # NaN is turned into 0.0 only at the very end.
@@ -137,7 +158,6 @@ def extract_and_engineer_sys(db_path, window_size=120):
 
     # Gradients are per SECOND, using the real gap between the last two rows.
     # Rows are ~1.2-1.5 s apart (work + 1 s sleep), not exactly 1 s.
-    epoch = df_sys['timestamp'].map(_to_epoch_seconds)
     gap = epoch.iloc[-1] - epoch.iloc[-2]
     for src, name in _GRADIENT_FEATURES.items():
         change = df_sys[src].iloc[-1] - df_sys[src].iloc[-2]
@@ -204,12 +224,7 @@ def extract_and_engineer_processes(db_path, window_size=24):
         if col in df_raw.columns:
             df_raw[col] = pd.to_numeric(df_raw[col], errors='coerce').fillna(0.0)
 
-    df_raw = df_raw.copy()
     for col in numeric_cols:
-            df_raw[f'{col}_gradient'] = df_raw[col].diff(periods=1).fillna(0.0)
-    
-    for col in numeric_cols:
-        flat_proc_dict[f'{col}_gradient'] = round(df_raw[f'{col}_gradient'].iloc[-1], 2)
         flat_proc_dict[f'{col}'] = round(df_raw[f'{col}'].iloc[-1], 2)
 
     for col in text_cols:
@@ -229,12 +244,7 @@ def build_unified_vector(sys_vec, proc_vec):
 
     ml_features_df = sys_vec[ML_FEATURES].astype(float)
 
-    metadata_payload = {"timestamp": sys_vec['timestamp'].iloc[0]}
-    for col, value in proc_vec.iloc[0].to_dict().items():
-        # a PID "gradient" has no meaning, skip it
-        if col.endswith('_pid_gradient') or col.endswith('_ppid_gradient'):
-            continue
-        metadata_payload[col] = value
+    metadata_payload = {"timestamp": sys_vec['timestamp'].iloc[0], **proc_vec.iloc[0].to_dict()}
 
     return ml_features_df, metadata_payload
 
