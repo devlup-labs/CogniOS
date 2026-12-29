@@ -23,6 +23,18 @@ OS_DOCTOR_WINDOW_SEC = 150  # telemetry used as the baseline
 OS_DOCTOR_MAX_GAP_SEC = 10  # a longer pause between two rows means a suspend, reboot or restart
 OS_DOCTOR_WARMUP_SEC = 120  # telemetry needed after such a gap before inference continues
 
+# Habit-aware OS Doctor: compare load with usage_profile (#131); off = plain forest.
+OS_DOCTOR_HABIT_AWARE = False
+# Stds from the hour's mean. Whatever the distribution, load this far above the
+# mean fills at most 1/(1+4^2) = 6% of the hour (Cantelli).
+OS_DOCTOR_HABIT_Z_LIMIT = 4.0
+# One hour of the week gives at most 3600 rows, so this needs 3 different weeks.
+OS_DOCTOR_HABIT_MIN_SAMPLES = 7500
+# Percentage points; with the limit above, less than 20 points over the mean never alerts.
+OS_DOCTOR_HABIT_MIN_STD = 5.0
+# Consecutive 5 s checks before a quiet-hour alert.
+OS_DOCTOR_HABIT_CHECKS = 3
+
 # Workload-specific baselines.
 # Integer ID -> { name, table, model_path, scaler_path }
 # 0 = Idle, 1 = Browsing, 2 = Coding, 3 = Gaming
