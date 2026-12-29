@@ -146,7 +146,7 @@ def _count_sockets(proto):
                 total += max(0, sum(1 for _ in f) - 1)  # minus the header line
             found = True
         except OSError:
-            pass
+            continue  # e.g. no IPv6 table on this machine; the other one still counts
     if not found:
         _warn_once(f"net_{proto}", f"/proc/net/{proto} not readable; udp_tcp_ratio uses its default.")
         return None

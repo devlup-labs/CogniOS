@@ -6,9 +6,8 @@ import unittest
 
 try:
     from dashboard import data_provider
-except ImportError as exc:  # dashboard dependencies not installed
+except ImportError:  # dashboard dependencies not installed
     data_provider = None
-    _IMPORT_ERROR = exc
 
 
 @unittest.skipIf(data_provider is None, "dashboard.data_provider could not be imported")

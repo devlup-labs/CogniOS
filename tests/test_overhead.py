@@ -2,13 +2,12 @@
 
 import io
 import unittest
-from unittest import mock
+import unittest.mock as mock
 
 from collectors import layer1_system
 
 try:
-    import streamlit  # noqa: F401
-    from dashboard.views import live_fragment
+    from dashboard.views import live_fragment  # imports streamlit
 except ImportError:  # dashboard dependencies not installed
     live_fragment = None
 

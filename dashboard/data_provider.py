@@ -1506,7 +1506,7 @@ def get_groq_api_key():
         if not groq_key:
             groq_key = CFG_GROQ_KEY
     except Exception:
-        pass
+        pass  # config could not be imported: use the environment value alone
     if groq_key and groq_key != "your_groq_api_key_here" and len(groq_key) > 10:
         return groq_key
     return ""
