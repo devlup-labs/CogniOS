@@ -5,6 +5,7 @@ import time
 import pandas as pd
 import streamlit as st
 import dashboard.data_provider as dp
+from dashboard.views.live_fragment import live_fragment
 import config
 
 try:
@@ -18,7 +19,7 @@ def _on_scrub_preset(offset_minutes: int):
     st.session_state["bb_scrub_val"] = offset_minutes
 
 
-@st.fragment(run_every=2)
+@live_fragment
 def render():
     # Enhanced CSS for better UI
     st.markdown("""

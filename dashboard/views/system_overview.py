@@ -3,9 +3,10 @@
 import streamlit as st
 import plotly.graph_objects as go
 import dashboard.data_provider as dp
+from dashboard.views.live_fragment import live_fragment
 import psutil
 
-@st.fragment(run_every=1)
+@live_fragment
 def render():
     metrics = dp.get_live_system_metrics()
     
