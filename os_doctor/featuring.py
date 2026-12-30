@@ -9,9 +9,8 @@ import pandas as pd
 from sklearn.preprocessing import RobustScaler
 import joblib
 
-import config
 # single source of truth for where the fitted scaler lives (absolute path)
-from config import DB_PATH
+import config
 
 # The 24 features the Isolation Forest is trained on, in a FIXED order.
 # os_doctor_db.py (training table), i_forest_train.py and inference all import
@@ -450,6 +449,6 @@ def get_inference_payload_train(db_path, scaler=None):
         return None, None
 
 if __name__ == "__main__":
-    features, metadata = get_inference_payload_train(DB_PATH)
+    features, metadata = get_inference_payload_train(config.DB_PATH)
     if features is not None:
         print(features.T)
