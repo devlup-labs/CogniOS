@@ -4,6 +4,9 @@ name: pr-check
 # safe only because nothing from the PR is checked out or run: the checkout is
 # the default branch (never add a `ref:` to the PR head), and the PR text is
 # only read from the event file.
+# GitHub blocks this event on public repositories by default, so runs end in
+# "startup failure" until an admin allows it in an Actions policy:
+# https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target
 on:
   pull_request_target:
     types: [opened, edited, synchronize]
