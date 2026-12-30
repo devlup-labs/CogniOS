@@ -318,11 +318,11 @@ def render():
                     st.info("No process data available.")
 
             else:
-                app_groups = dp.get_processes_grouped_by_app()
+                app_groups = dp.get_processes_grouped_by_app(limit=20)
 
                 if app_groups:
                     st.caption(
-                        f"{len(app_groups)} application groups found"
+                        f"Showing the top {len(app_groups)} application groups"
                     )
 
                     for index, group in enumerate(app_groups):

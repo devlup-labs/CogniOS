@@ -191,5 +191,56 @@ class TestProcessGrouping(unittest.TestCase):
         self.assertEqual(groups[0]["app_name"], "node")
 
 
+    def test_kernel_threads_with_different_names_and_executables_share_group(self):
+        processes = [
+            self.make_process(
+                2, "kthreadd", ppid=1, exe="/sbin/kthreadd"
+            ),
+            self.make_process(
+                10, "cpuhp/0", ppid=2, cpu=1.5, rss=1024
+            ),
+            self.make_process(
+                11, "card1-crtc0", ppid=2,
+                exe="/kernel/thread-a", cpu=2.0, rss=2048
+            ),
+            self.make_process(
+                12, "worker/0", ppid=2,
+                exe="/kernel/thread-b", cpu=0.5, rss=4096
+            ),
+            self.make_process(
+                20, "browser", ppid=1,
+                exe="/usr/bin/browser", cpu=3.0
+            ),
+        ]
+
+        groups = group_processes_by_app(processes)
+
+        kernel_groups = [
+            group for group in groups
+            if group["app_name"] == "Kernel threads"
+        ]
+
+        self.assertEqual(len(kernel_groups), 1)
+
+        kernel_group = kernel_groups[0]
+        self.assertEqual(kernel_group["process_count"], 3)
+        self.assertEqual(
+            [process["pid"] for process in kernel_group["processes"]],
+            [10, 11, 12],
+        )
+        self.assertEqual(kernel_group["cpu"], 4.0)
+        self.assertEqual(kernel_group["rss_bytes"], 7168)
+
+        # kthreadd itself and an unrelated ordinary process stay separate.
+        self.assertNotIn(
+            2,
+            [process["pid"] for process in kernel_group["processes"]],
+        )
+        self.assertNotIn(
+            20,
+            [process["pid"] for process in kernel_group["processes"]],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

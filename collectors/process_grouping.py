@@ -67,6 +67,13 @@ def group_processes_by_app(processes):
             return identity_cache[index]
 
         process = active[index]
+
+        # Group all direct children of kthreadd (PID 2) together.
+        if process.get("ppid") == 2:
+            identity = ("kernel-threads", "", "", 2)
+            identity_cache[index] = identity
+            return identity
+
         own_key = _executable_key(process)
 
         visited = {index}
@@ -119,7 +126,7 @@ def group_processes_by_app(processes):
             parent_pid = active[parent_index].get("ppid")
 
         # Never merge unrelated unidentified processes.
-        identity = ("unknown", index, index)
+        identity = ("unknown", "", "", index)
         identity_cache[index] = identity
         return identity
 
@@ -138,7 +145,9 @@ def group_processes_by_app(processes):
             None,
         )
 
-        if key[0] == "app" and key[1] == "exe":
+        if key[0] == "kernel-threads":
+            app_name = "Kernel threads"
+        elif key[0] == "app" and key[1] == "exe":
             app_name = os.path.basename(key[2]) or key[2]
         elif first_named:
             app_name = first_named["name"]
