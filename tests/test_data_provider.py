@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 import unittest
+from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
 import psutil
@@ -111,7 +112,9 @@ class TestOsDoctorDiagnoses(TempDirTestCase):
         self.assertEqual(broken["confidence"], 60.0)
         self.assertEqual((good["metadata"], good["raw_metrics"], good["scaled_metrics"]),
                          ({"pid": 7}, {"cpu": 90}, {"cpu": 0.9}))
-        self.assertEqual(good["created_at"], "10:20:30")
+        # SQLite timestamps are UTC and shown in local time.
+        local = datetime(2026, 1, 1, 10, 20, 30, tzinfo=timezone.utc).astimezone()
+        self.assertEqual(good["created_at"], local.strftime("%H:%M:%S"))
 
 
 class TestZScoreSeries(TempDirTestCase):
