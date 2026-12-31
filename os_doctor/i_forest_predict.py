@@ -5,6 +5,7 @@ import os
 import pandas as pd
 
 from os_doctor.alerts_db import write_to_alerts_table
+from os_doctor.sustained import SustainedDetector
 from os_doctor.featuring import get_inference_payload_predict, ML_FEATURES, scale_features
 from config import DB_PATH, WORKLOADS, OS_DOCTOR_MODELS_DIR
 
@@ -103,6 +104,7 @@ def flag_anomaly(get_workload_id=None):
 
     print(f"[predict] Anomaly detection started. {len(models)} workload model(s) loaded.")
     warned_missing = set()
+    previous = object()
 
     try:
         while True:
@@ -130,6 +132,9 @@ def flag_anomaly(get_workload_id=None):
                               f"python -m os_doctor.i_forest_train --workload {missing}")
                     workload_id = fallback_id
 
+                if workload_id != previous:
+                    detector = SustainedDetector()
+                    previous = workload_id
                 assets = models[workload_id]
                 model = assets["model"]
                 scaler = assets["scaler"]
@@ -153,11 +158,15 @@ def flag_anomaly(get_workload_id=None):
 
                 print(f"[{name}] Anomaly score: {round(anomaly_score[0], 4)} (FocusOS conf: {focusos_confidence})")
 
-                if prediction[0] == -1:
+                raw = raw_df.to_dict(orient="records")[0]
+                sources, triggered = detector.evaluate(raw, prediction[0])
+                if sources:
                     print(f"[{name}] ⚠ ANOMALY detected! Score: {round(anomaly_score[0], 4)}")
 
                     data = {
-                        "raw": raw_df.to_dict(orient="records")[0],
+                        "raw": raw,
+                        "detectors": sources,
+                        "triggered_features": triggered,
                         "scaled": scaled_df.to_dict(orient="records")[0],
                         "workload_id": workload_id,
                         "workload_name": name,
