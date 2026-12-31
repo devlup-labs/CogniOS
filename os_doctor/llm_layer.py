@@ -1,7 +1,7 @@
 import os
 import json
 import time
-import hashlib
+import math
 import sqlite3
 from typing import Any, Dict, Optional
 
@@ -234,35 +234,37 @@ def compute_severity_and_confidence(anomaly_score: Optional[float], top_process:
 # ---------------------------------------------------------------------------
 # Cooldown / deduplication cache
 # ---------------------------------------------------------------------------
-# In-memory only — {fingerprint: (timestamp, llm_fields)}. Caches the actual
-# explanation text too, not just the timestamp, so a cooldown "skip" reuses
-# the real cause/suggested_action from the last live call instead of
-# printing a misleading "no output" placeholder.
-_recent_calls: Dict[str, tuple] = {}
+_recent_calls: Dict[tuple, tuple] = {}
 
 
-def _fingerprint(top_process: Optional[dict], anomaly_score: Optional[float]) -> str:
-    """Groups anomalies by offending process name + rounded score, so minor
-    noise between ticks doesn't count as a brand-new anomaly."""
-    name = top_process.get("name") if top_process else "system"
-    rounded_score = round((anomaly_score or 0.0), 1)
-    raw = f"{name}:{rounded_score}"
-    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+def _metric_snapshot(top_process, top_metrics):
+    """Match raw values by name, independently of the ranking order."""
+    values = {("system", name): raw for name, raw, _ in top_metrics}
+    if top_process:
+        values[("process", top_process.get("metric_label", ""))] = top_process.get("metric_value")
+    return values
 
 
-def _get_cached_explanation(fingerprint: str) -> Optional[dict]:
-    """Returns the cached llm_fields dict if still within cooldown, else None."""
-    entry = _recent_calls.get(fingerprint)
-    if entry is None:
-        return None
-    cached_at, llm_fields = entry
-    if time.time() - cached_at > COOLDOWN_SECONDS:
-        return None
-    return llm_fields
+def _can_reuse(fields, previous, current, same_prompt):
+    """Allow one percentage point or 5% of the original magnitude (zero stays zero)."""
+    if previous.keys() != current.keys():
+        return False
+    for key, old in previous.items():
+        _, name = key
+        try:
+            old, new = float(old), float(current[key])
+        except (TypeError, ValueError, OverflowError):
+            return False
+        if not (math.isfinite(old) and math.isfinite(new)):
+            return False
+        tolerance = 1.0 if "percent" in name.lower() or "%" in name else abs(old) * 0.05
+        if abs(new - old) > tolerance:
+            return False
 
-
-def _store_explanation(fingerprint: str, llm_fields: dict) -> None:
-    _recent_calls[fingerprint] = (time.time(), llm_fields)
+    # Free text can quote any prompt value, including scaled scores or a PID.
+    # Only reuse numeric prose when all displayed inputs still match.
+    text = f"{fields.get('cause')} {fields.get('suggested_action')}"
+    return same_prompt or not any(char.isdigit() for char in text)
 
 
 # ---------------------------------------------------------------------------
@@ -592,27 +594,38 @@ def process_alert(conn, alert_id, metadata_json, data_json):
     severity, confidence = compute_severity_and_confidence(anomaly_score, top_process)
     issue = determine_issue_label(top_process, top_metrics)
 
-    fingerprint = _fingerprint(top_process, anomaly_score)
-    cached_fields = _get_cached_explanation(fingerprint)
-
-    if cached_fields is not None:
-        print(f"[llm_layer] alert {alert_id}: reusing recent explanation (cooldown active)")
-        llm_fields = cached_fields
-    else:
-        prompt = build_prompt(top_process, top_metrics)
-        raw_response = call_gemma(prompt)
-        if raw_response is None:
-            # No LLM reachable: explain from the measured values instead.
-            llm_fields = build_rule_based_explanation(issue, top_process, top_metrics)
-            llm_fields["engine"] = RULE_BASED_ENGINE
+    key = (top_process.get("name") if top_process else None, issue)
+    metrics = _metric_snapshot(top_process, top_metrics)
+    # Canonical order avoids invalidating a hit solely because ranks swapped.
+    snapshot = build_prompt(top_process, sorted(top_metrics))
+    now = time.time()
+    for expired_key, cached in list(_recent_calls.items()):
+        if now - cached[0] >= COOLDOWN_SECONDS:
+            del _recent_calls[expired_key]
+    entry = _recent_calls.get(key)
+    llm_fields = None
+    if entry:
+        _, previous, old_snapshot, fields = entry
+        finite_scores = all(math.isfinite(scaled) for _, _, scaled in top_metrics)
+        if fields and finite_scores and _can_reuse(fields, previous, metrics, snapshot == old_snapshot):
+            engine = fields.get("engine") or "LLM"
+            if not engine.endswith(" (cached)"):
+                engine += " (cached)"
+            llm_fields = {**fields, "engine": engine}
+            print(f"[llm_layer] alert {alert_id}: reusing recent explanation (cooldown active)")
         else:
+            print(f"[llm_layer] alert {alert_id}: using current rule-based explanation (cooldown active)")
+    else:
+        raw_response = call_gemma(build_prompt(top_process, top_metrics))
+        if raw_response is not None:
             llm_fields = parse_llm_response(raw_response)
             llm_fields["engine"] = last_llm_source or "LLM"
-        if raw_response is not None:
-            # Only cache genuine successes — a failed call shouldn't be
-            # "remembered" as the explanation for the whole cooldown window;
-            # let the next alert retry instead.
-            _store_explanation(fingerprint, llm_fields)
+            # Failed calls remain retryable on the next alert.
+            _recent_calls[key] = (time.time(), metrics, snapshot, llm_fields.copy())
+
+    if llm_fields is None:
+        llm_fields = build_rule_based_explanation(issue, top_process, top_metrics)
+        llm_fields["engine"] = RULE_BASED_ENGINE
 
     diagnosis = {
         "issue": issue,
