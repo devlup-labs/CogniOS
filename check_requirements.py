@@ -8,8 +8,12 @@ and gracefully downloads/installs any missing modules automatically.
 import sys
 import os
 import subprocess
+import importlib.metadata
 import importlib.util
 import argparse
+from packaging.markers import default_environment
+from packaging.requirements import InvalidRequirement, Requirement
+from packaging.utils import canonicalize_name
 
 # Map PyPI package names to their Python import module names
 PACKAGE_TO_MODULE_MAP = {
@@ -47,12 +51,26 @@ def is_project_venv() -> bool:
     return (sys.prefix != sys.base_prefix and os.path.normcase(os.path.realpath(sys.prefix)) == os.path.normcase(os.path.realpath(project_venv)))
 
 
+def is_distribution_installed(distribution_name: str) -> bool:
+    """Check if a PyPI distribution is installed via importlib.metadata."""
+    if not distribution_name:
+        return False
+    try:
+        importlib.metadata.distribution(canonicalize_name(distribution_name))
+        return True
+    except (importlib.metadata.PackageNotFoundError, ValueError):
+        return False
+
+
 def get_module_name(package_name: str) -> str:
     """Normalize package name to importable Python module name."""
-    clean_name = package_name.strip().split(";")[0].split("#")[0].strip()
-    for op in [">=", "<=", "==", "~=", "!=", ">", "<"]:
-        if op in clean_name:
-            clean_name = clean_name.split(op)[0].strip()
+    try:
+        clean_name = Requirement(package_name).name
+    except InvalidRequirement:
+        clean_name = package_name.strip().split(";")[0].split("#")[0].strip()
+        for op in [">=", "<=", "==", "~=", "!=", ">", "<"]:
+            if op in clean_name:
+                clean_name = clean_name.split(op)[0].strip()
 
     clean_lower = clean_name.lower()
     if clean_lower in PACKAGE_TO_MODULE_MAP:
@@ -86,10 +104,20 @@ def parse_requirements(req_file: str = None) -> list[str]:
     requirements = []
     if os.path.isfile(req_file):
         with open(req_file, "r", encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if line and not line.startswith("#"):
-                    requirements.append(line)
+            buffer = ""
+            for raw_line in f:
+                line = raw_line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                if line.endswith("\\"):
+                    buffer += line[:-1].strip() + " "
+                    continue
+                full_line = (buffer + line).strip()
+                buffer = ""
+                if full_line and not full_line.startswith("-"):
+                    requirements.append(full_line)
+            if buffer.strip() and not buffer.strip().startswith("-"):
+                requirements.append(buffer.strip())
     else:
         requirements = [
             "psutil>=7.0.0",
@@ -113,22 +141,38 @@ def parse_requirements(req_file: str = None) -> list[str]:
     return requirements
 
 
+def _get_marker_environment() -> dict[str, str]:
+    """Return the PEP 508 environment marker dictionary for the current Python."""
+    env = dict(default_environment())
+    env.setdefault("extra", "")
+    return env
+
+
 def check_missing_packages(req_file: str = None) -> list[tuple[str, str]]:
     """
     Returns a list of tuples: (raw_requirement_spec, package_name)
     for packages missing in the current Python runtime.
     """
     requirements = parse_requirements(req_file)
+    env = _get_marker_environment()
     missing = []
 
-    for req in requirements:
-        mod_name = get_module_name(req)
-        if not is_module_installed(mod_name):
-            pkg_name = req.strip().split(";")[0].strip()
-            for op in [">=", "<=", "==", "~=", "!=", ">", "<"]:
-                if op in pkg_name:
-                    pkg_name = pkg_name.split(op)[0].strip()
-            missing.append((req, pkg_name))
+    for line in requirements:
+        try:
+            req = Requirement(line)
+        except InvalidRequirement as exc:
+            print(
+                f"[!] Warning: Ignoring malformed requirement {line!r}: {exc}",
+                file=sys.stderr,
+            )
+            continue
+
+        if req.marker is not None and not req.marker.evaluate(env):
+            continue
+
+        if not is_distribution_installed(req.name):
+            req.marker = None
+            missing.append((str(req), req.name))
 
     return missing
 
