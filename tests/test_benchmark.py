@@ -187,6 +187,11 @@ class TestMarkdownReport(unittest.TestCase):
         self.assertIn("Linux 6.8.0", markdown)
         self.assertIn("coding (workload id 2)", markdown)
         self.assertIn("## Summary", markdown)
+        report["detector_overhead"] = benchmark.DetectorProfiler().summary(1.0)
+        with tempfile.TemporaryDirectory() as directory:
+            json_file, md_file = benchmark._write_reports(report, directory)
+            self.assertIn('"detector_overhead"', json_file.read_text(encoding="utf-8"))
+            self.assertIn("## Detector overhead", md_file.read_text(encoding="utf-8"))
         self.assertIn("100.0%", markdown)
         self.assertIn("CPU overload", markdown)
         self.assertIn("## Results by fault", markdown)
@@ -210,6 +215,67 @@ class TestMarkdownReport(unittest.TestCase):
         self.assertIn("missed", markdown)
         self.assertIn("Stop reason: time limit", markdown)
         self.assertIn("n/a", markdown)
+
+
+class TestDetectorProfiler(unittest.TestCase):
+    def test_predictor_records_one_step_per_score_and_prediction(self):
+        from threading import Event, Lock
+
+        profiler = benchmark.DetectorProfiler()
+        stop = Event()
+        ready = Event()
+        errors = []
+        frame = benchmark.pd.DataFrame([{key: 1 for key in benchmark.ML_FEATURES}])
+
+        def predict(values):
+            stop.set()
+            return [1]
+
+        model = SimpleNamespace(decision_function=lambda values: [0.5], predict=predict)
+        scaler = SimpleNamespace(transform=lambda values: values)
+        with patch.object(benchmark, "get_inference_payload_predict", return_value=(frame, None, {})):
+            with patch.object(stop, "wait", side_effect=lambda timeout: stop.set()):
+                benchmark._predictor_loop(
+                    None, None, 0, "test", model, scaler, 1, stop, ready, [], Lock(), errors, profiler
+                )
+        self.assertEqual(errors, [])
+        self.assertTrue(ready.is_set())
+        self.assertEqual(profiler.summary(1.0)["predictions"], 1)
+
+    def test_empty_and_failed_inference(self):
+        profiler = benchmark.DetectorProfiler()
+        def predict():
+            raise ValueError("failed prediction")
+
+        with self.assertRaises(ValueError):
+            with profiler.measure():
+                predict()
+        self.assertEqual(profiler.summary(1.0)["predictions"], 0)
+        self.assertIn("No completed", benchmark.format_overhead(profiler.summary(1.0)))
+
+    def test_overhead_statistics(self):
+        profiler = benchmark.DetectorProfiler()
+        with (
+            patch.object(benchmark.time, "perf_counter_ns", side_effect=[0, 1000000, 9000000, 12000000]),
+            patch.object(benchmark.time, "thread_time_ns", side_effect=[0, 500000, 800000, 1300000]),
+            patch.object(profiler.process, "memory_info", side_effect=[
+                SimpleNamespace(rss=8 * benchmark.MB), SimpleNamespace(rss=6 * benchmark.MB)
+            ]),
+        ):
+            with profiler.measure():
+                pass
+            self.assertEqual(profiler.summary(1.0)["p95_ms"], 1)
+            with profiler.measure():
+                pass
+        stats = profiler.summary(1.0)
+        self.assertEqual(stats["mean_ms"], 2)
+        self.assertAlmostEqual(stats["p95_ms"], 2.9)
+        # 1 ms of CPU across a one-second run, including idle time.
+        self.assertAlmostEqual(stats["thread_cpu_percent"], 0.1)
+        self.assertAlmostEqual(profiler.summary(2.0)["thread_cpu_percent"], 0.05)
+        self.assertIsNone(profiler.summary(0)["thread_cpu_percent"])
+        self.assertEqual(stats["peak_sampled_rss_mb"], 8)
+        self.assertIn("p95 2.900 ms", benchmark.format_overhead(stats))
 
 
 class TestBenchmarkHelpers(unittest.TestCase):

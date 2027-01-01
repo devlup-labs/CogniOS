@@ -194,6 +194,19 @@ def _markdown_table(headers, rows):
     return "\n".join(lines)
 
 
+def format_overhead(stats):
+    if not stats["predictions"]:
+        return "No completed predictions."
+    cpu = stats["thread_cpu_percent"]
+    cpu_text = "N/A" if cpu is None else f"{cpu:.2f}%"
+    return (
+        f"{stats['predictions']} predictions, mean {stats['mean_ms']:.3f} ms, "
+        f"p95 {stats['p95_ms']:.3f} ms, "
+        f"peak sampled process RSS {stats['peak_sampled_rss_mb']:.2f} MB, "
+        f"predictor thread CPU {cpu_text}"
+    )
+
+
 def render_markdown_report(report):
     """Render the benchmark report dictionary as a Markdown summary."""
     score = report["score"]
@@ -250,6 +263,9 @@ def render_markdown_report(report):
         )
     )
     lines.append("")
+
+    if "detector_overhead" in report:
+        lines.extend(["## Detector overhead", "", format_overhead(report["detector_overhead"]), ""])
 
     lines.append("## Results by fault")
     lines.append("")
