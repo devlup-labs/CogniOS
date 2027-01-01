@@ -457,11 +457,6 @@ def get_live_system_metrics():
             "total_procs": 420 + random.randint(-3, 3),
             "running_procs": len(sim.get("processes", [])) or 4,
             "net_interface": "eth0 (simulated stream)",
-            "power_available": False,
-            "power_w": None,
-            "power_source": None,
-            "power_status": "not_available",
-            "app_power_estimates": [],
         }
 
     cpu_sample = sample_system_cpu(min_interval_sec=0.05)
@@ -535,12 +530,6 @@ def get_live_system_metrics():
     if len(_telemetry_history_buffer) > 120:
         _telemetry_history_buffer.pop(0)
 
-    power_reading = _power_monitor.sample()
-    power_available = power_reading["available"]
-
-    app_power_estimates = _process_power_estimator.sample(
-        power_reading["power_w"] if power_available else None
-    )
     return {
         "timestamp": now_str,
         "cpu_pct": cpu_pct,
@@ -563,13 +552,35 @@ def get_live_system_metrics():
         "total_procs": running_procs,
         "running_procs": running_procs,
         "net_interface": active_iface,
+    }
+
+def get_power_metrics():
+    """Returns system power readings and estimated per-process power usage."""
+    sim = get_active_simulation()
+
+    if sim:
+        return {
+            "power_available": False,
+            "power_w": None,
+            "power_source": None,
+            "power_status": "not_available",
+            "app_power_estimates": [],
+        }
+
+    power_reading = _power_monitor.sample()
+    power_available = power_reading["available"]
+
+    app_power_estimates = _process_power_estimator.sample(
+        power_reading["power_w"] if power_available else None
+    )
+
+    return {
         "power_available": power_available,
         "power_w": power_reading["power_w"],
         "power_source": power_reading["source"],
         "power_status": power_reading["status"],
-        "app_power_estimates": app_power_estimates
+        "app_power_estimates": app_power_estimates,
     }
-
 
 def get_telemetry_history(limit=60):
     """Retrieves history of CPU & RAM metrics from DB or live ring-buffer."""

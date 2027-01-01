@@ -195,7 +195,6 @@ class ProcessPowerEstimator:
 
     def sample(self, total_power_w, top_n=5):
         """Return estimated power shares for accessible processes."""
-        now = self.clock()
         current = {}
         app_cpu = {}
         total_cpu = 0.0

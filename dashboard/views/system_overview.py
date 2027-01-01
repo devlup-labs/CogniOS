@@ -8,6 +8,7 @@ import psutil
 @st.fragment(run_every=1)
 def render():
     metrics = dp.get_live_system_metrics()
+    power_metrics = dp.get_power_metrics()
     
     cpu_pct = float(metrics.get('cpu_pct', 0.0))
     mem_pct = float(metrics.get('memory_pct', 0.0))
@@ -161,10 +162,10 @@ def render():
     power_col, apps_col = st.columns([1, 2])
 
     with power_col:
-        power_available = metrics.get("power_available", False)
-        power_status = metrics.get("power_status", "not_available")
-        power_w = metrics.get("power_w")
-        power_source = metrics.get("power_source")
+        power_available = power_metrics.get("power_available", False)
+        power_status = power_metrics.get("power_status", "not_available")
+        power_w = power_metrics.get("power_w")
+        power_source = power_metrics.get("power_source")
 
         if power_available and power_w is not None:
             st.metric("System Power", f"{power_w:.2f} W")
@@ -176,7 +177,7 @@ def render():
 
     with apps_col:
         st.markdown("**Top Power-Using Apps**")
-        app_estimates = metrics.get("app_power_estimates", [])
+        app_estimates = power_metrics.get("app_power_estimates", [])
 
         if app_estimates:
             st.dataframe(
