@@ -9,6 +9,7 @@ import psutil
 @live_fragment
 def render():
     metrics = dp.get_live_system_metrics()
+    power_metrics = dp.get_power_metrics()
     
     cpu_pct = float(metrics.get('cpu_pct', 0.0))
     mem_pct = float(metrics.get('memory_pct', 0.0))
@@ -154,9 +155,46 @@ def render():
                 </div>
             </div>
         """)
+    # ---------------------------------------------------------
+    # 3. Power Usage
+    # ---------------------------------------------------------
+    st.markdown("### ⚡ Power Usage")
+
+    power_col, apps_col = st.columns([1, 2])
+
+    with power_col:
+        power_available = power_metrics.get("power_available", False)
+        power_status = power_metrics.get("power_status", "not_available")
+        power_w = power_metrics.get("power_w")
+        power_source = power_metrics.get("power_source")
+
+        if power_available and power_w is not None:
+            st.metric("System Power", f"{power_w:.2f} W")
+            st.caption(f"Source: {power_source}")
+        elif power_status == "warming_up":
+            st.info("Power measurement warming up...")
+        else:
+            st.info("Not available")
+
+    with apps_col:
+        st.markdown("**Top Power-Using Apps**")
+        app_estimates = power_metrics.get("app_power_estimates", [])
+
+        if app_estimates:
+            st.dataframe(
+                app_estimates,
+                use_container_width=True,
+                hide_index=True,
+            )
+            st.caption(
+                "Estimated power based on CPU-time share; "
+                "these are not direct per-app power measurements."
+            )
+        else:
+            st.caption("Application power estimates not available yet.")
 
     # ---------------------------------------------------------
-    # 3. Main Operational Deck (Trends + Process Monitor)
+    # 4. Main Operational Deck (Trends + Process Monitor)
     # ---------------------------------------------------------
     col_left, col_right = st.columns([1.9, 1.1])
 
