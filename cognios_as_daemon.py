@@ -21,6 +21,7 @@ from db import (
     LAYER1_NEW_COLUMNS,
 )
 import db
+from usage_profile import run_profile_worker
 from collectors.layer1_system import collect_layer1_metrics
 from collectors.layer2_process import collect_layer2_metrics
 from config import DB_PATH
@@ -435,6 +436,10 @@ def run_daemon():
     t4.start()
     t5.start()
     t6.start()
+    profile_worker = threading.Thread(
+        target=run_profile_worker, args=(DB_PATH, stop_event), name="usage-profile", daemon=True
+    )
+    profile_worker.start()
 
     try:
         while t1.is_alive() or t2.is_alive() or t3.is_alive():
@@ -445,6 +450,8 @@ def run_daemon():
         t2.join(timeout=2)
         t3.join(timeout=2)
     finally:
+        stop_event.set()
+        profile_worker.join(timeout=2)
         if os.path.exists(pid_file):
             try:
                 os.remove(pid_file)
