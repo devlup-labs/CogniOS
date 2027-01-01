@@ -106,9 +106,6 @@ def parse_requirements(req_file: str = None) -> list[str]:
             "streamlit>=1.35.0",
             "streamlit-autorefresh>=1.0.1",
             "plotly>=5.20.0",
-            "matplotlib>=3.8.0",
-            "seaborn>=0.13.0",
-            "umap-learn>=0.5.5",
         ]
     return requirements
 

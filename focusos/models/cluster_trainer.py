@@ -7,7 +7,15 @@ import pandas as pd
 import joblib
 from sklearn.cluster import KMeans
 from sklearn.preprocessing import StandardScaler
-import matplotlib.pyplot as plt
+try:
+    import matplotlib.pyplot as plt  # noqa: F401
+except ImportError:
+    plt = None
+    print(
+        "[cluster_trainer] Optional research dependency 'matplotlib' is not installed.\n"
+        'Install research extras with: pip install -e ".[research]" (or: uv sync --extra research)',
+        file=sys.stderr,
+    )
 
 #path setup so imports work from anywhere
 
