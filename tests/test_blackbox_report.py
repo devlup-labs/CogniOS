@@ -1,5 +1,6 @@
 """Unit tests for BlackBox Markdown incident report export."""
 
+from datetime import datetime
 import unittest
 
 from blackbox.report import format_incident_markdown, report_filename
@@ -74,6 +75,12 @@ class TestBlackBoxReport(unittest.TestCase):
     def test_report_filename_is_safe_and_markdown(self):
         name = report_filename({"type": "cpu/spike!", "time": "14:22:10"})
         self.assertEqual(name, "cognios-blackbox-cpu_spike-142210.md")
+
+    def test_report_filename_includes_date_from_timestamp(self):
+        ts = 1766586130.0
+        expected_stamp = datetime.fromtimestamp(ts).strftime("%Y-%m-%d-%H%M%S")
+        name = report_filename({"type": "cpu_spike", "time": "14:22:10", "timestamp": ts})
+        self.assertEqual(name, f"cognios-blackbox-cpu_spike-{expected_stamp}.md")
 
 
 if __name__ == "__main__":

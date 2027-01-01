@@ -530,15 +530,20 @@ def render():
             if "ai_postmortem" not in st.session_state:
                 st.session_state["ai_postmortem"] = ""
 
+            if "ai_initial_postmortem" not in st.session_state:
+                st.session_state["ai_initial_postmortem"] = ""
+
             if "bb_chat_history" not in st.session_state:
                 st.session_state["bb_chat_history"] = []
 
             # Generate initial AI postmortem
             if not st.session_state["ai_postmortem"]:
                 with st.spinner("Analyzing telemetry..."):
-                    st.session_state["ai_postmortem"] = dp.get_ai_post_mortem(
+                    initial_summary = dp.get_ai_post_mortem(
                         scrub_minutes=scrub_val
                     )
+                    st.session_state["ai_postmortem"] = initial_summary
+                    st.session_state["ai_initial_postmortem"] = initial_summary
 
             # Display current AI response
             formatted_html = dp.format_ai_response_to_html(
@@ -571,6 +576,7 @@ def render():
             if st.button("Clear Conversation", key="bb_clear_chat"):
                 st.session_state["bb_chat_history"] = []
                 st.session_state["ai_postmortem"] = ""
+                st.session_state["ai_initial_postmortem"] = ""
                 st.rerun(scope="fragment")
 
             # Query input form
@@ -614,7 +620,7 @@ def render():
         """)
 
         if event_chain and len(event_chain) > 0:
-            ai_summary_text = st.session_state.get("ai_postmortem") or None
+            ai_summary_text = st.session_state.get("ai_initial_postmortem") or None
             with st.container(border=False):
                 st.html('<span class="forensic-chain-marker" aria-hidden="true"></span>')
                 for idx, ev in enumerate(event_chain):

@@ -108,7 +108,11 @@ def format_incident_markdown(
 def report_filename(incident: dict[str, Any]) -> str:
     """Return a filesystem-safe Markdown filename for an incident report."""
     raw_kind = str(incident.get("type") or "incident")
-    raw_time = str(incident.get("time") or "unknown")
     safe_kind = re.sub(r"[^a-zA-Z0-9_-]+", "_", raw_kind).strip("_") or "incident"
-    safe_time = re.sub(r"[^a-zA-Z0-9_-]+", "", raw_time) or "unknown"
+    ts = incident.get("timestamp")
+    if isinstance(ts, (int, float)) and ts > 0:
+        safe_time = datetime.fromtimestamp(ts).strftime("%Y-%m-%d-%H%M%S")
+    else:
+        raw_time = str(incident.get("time") or "unknown")
+        safe_time = re.sub(r"[^a-zA-Z0-9_-]+", "", raw_time) or "unknown"
     return f"cognios-blackbox-{safe_kind}-{safe_time}.md"
