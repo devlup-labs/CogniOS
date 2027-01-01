@@ -39,6 +39,7 @@ from os_doctor.benchmark_scoring import (
     render_markdown_report,
     score_fault_windows,
 )
+from os_doctor.sustained import SustainedDetector
 from os_doctor.featuring import ML_FEATURES, get_inference_payload_predict
 from os_doctor.i_forest_predict import _load_workload_assets
 
@@ -424,6 +425,7 @@ def _predictor_loop(
     alerts_lock,
     errors,
 ):
+    detector = SustainedDetector()
     while not stop_event.is_set():
         started = time.monotonic()
         try:
@@ -438,13 +440,17 @@ def _predictor_loop(
                 anomaly_score = float(model.decision_function(scaled_array)[0])
                 prediction = int(model.predict(scaled_array)[0])
                 ready_event.set()
-                if prediction == -1:
+                raw = raw_df.to_dict(orient="records")[0]
+                sources, triggered = detector.evaluate(raw, prediction)
+                if sources:
                     now = time.time()
                     scaled_df = pd.DataFrame(
                         scaled_array, columns=ML_FEATURES, index=raw_df.index
                     )
                     data = {
-                        "raw": raw_df.to_dict(orient="records")[0],
+                        "raw": raw,
+                        "detectors": sources,
+                        "triggered_features": triggered,
                         "scaled": scaled_df.to_dict(orient="records")[0],
                         "workload_id": workload_id,
                         "workload_name": workload_name,
@@ -456,6 +462,8 @@ def _predictor_loop(
                         alerts.append(
                             {
                                 "timestamp": now,
+                                "detectors": sources,
+                                "triggered_features": triggered,
                                 "iso": _iso(now),
                                 "anomaly_score": round(anomaly_score, 4),
                                 "workload": workload_name,
@@ -919,7 +927,7 @@ def run_benchmark(args, stop_event=None):
             "thread_errors": errors[-10:],
             "notes": [
                 "Telemetry, alerts and temporary fault files stayed inside a temporary directory that was removed at exit.",
-                "No LLM calls were made; this measures the Isolation Forest detector only.",
+                "No LLM calls were made; this measures Isolation Forest and sustained alerts.",
             ],
         }
         json_path, md_path = _write_reports(report, args.output_dir)

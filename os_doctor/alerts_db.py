@@ -1,4 +1,6 @@
 "This file contains the code related to appending to 'Alerts' Database, if Anomaly is detected"
+from contextlib import closing
+import os
 import sqlite3
 import json 
 import time
@@ -36,6 +38,29 @@ def create_connection(db_path=ALERTS_DB_PATH):
     _harden_connection(conn)
     return conn
 
+def save_model_status(loaded, failures):
+    """Replace the previous startup result, including after a successful retrain."""
+    with closing(sqlite3.connect(ALERTS_DB_PATH)) as conn, conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS model_status (
+                id INTEGER PRIMARY KEY, loaded INTEGER NOT NULL, errors TEXT NOT NULL
+            )
+        """)
+        conn.execute("INSERT OR REPLACE INTO model_status VALUES (1, ?, ?)",
+                     (loaded, "\n\n".join(failures)))
+
+
+def read_model_status(db_path):
+    """Older daemons and fresh installs may have no startup status yet."""
+    if not os.path.isfile(db_path):
+        return None
+    try:
+        with closing(sqlite3.connect(db_path, timeout=0.5)) as conn:
+            return conn.execute("SELECT loaded, errors FROM model_status WHERE id = 1").fetchone()
+    except sqlite3.OperationalError:
+        return None
+
+
 def init_alerts_db(conn=None):
     """
     Initializes alerts table matching OS Doctor specifications.
@@ -50,9 +75,18 @@ def init_alerts_db(conn=None):
             id        INTEGER PRIMARY KEY AUTOINCREMENT,
             timestamp REAL NOT NULL,
             metadata  TEXT NOT NULL,
-            data      TEXT NOT NULL
+            data      TEXT NOT NULL,
+            skipped   INTEGER NOT NULL DEFAULT 0
         )
     ''')
+    cursor = conn.cursor()
+    cursor.execute(f"PRAGMA table_info({ALERTS_TABLE_NAME})")
+    cols = {row[1] for row in cursor.fetchall()}
+    if "skipped" not in cols:
+        try:
+            conn.execute(f"ALTER TABLE {ALERTS_TABLE_NAME} ADD COLUMN skipped INTEGER NOT NULL DEFAULT 0")
+        except sqlite3.OperationalError:
+            pass
     conn.commit()
 
 def write_to_alerts_table(data, metadata, db_path=None):

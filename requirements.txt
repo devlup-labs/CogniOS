@@ -31,3 +31,5 @@ pillow>=13.0.0
 urllib3>=2.8.0
 certifi>=2026.10.18
 pyasn1>=0.6.5
+rrcf==0.4.4
+setuptools<81

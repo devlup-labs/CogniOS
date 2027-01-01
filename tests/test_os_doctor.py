@@ -27,6 +27,16 @@ class TestAlertsDb(unittest.TestCase):
             self.assertEqual(json.loads(row[0]), {"cpu_1_name": "x"})
             self.assertEqual(json.loads(row[1])["scaled"], {"a": 2.0})
 
+    def test_init_alerts_db_adds_skipped_to_old_tables(self):
+        conn = sqlite3.connect(":memory:")
+        self.addCleanup(conn.close)
+        conn.execute("CREATE TABLE alerts (id INTEGER PRIMARY KEY, timestamp REAL NOT NULL, metadata TEXT NOT NULL, data TEXT NOT NULL)")
+        conn.execute("INSERT INTO alerts (timestamp, metadata, data) VALUES (1.0, '{}', '{}')")
+        alerts_db.init_alerts_db(conn)
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(alerts)")}
+        self.assertIn("skipped", cols)
+        self.assertEqual(conn.execute("SELECT skipped FROM alerts").fetchone()[0], 0)
+
 
 class TestDiagnosisHelpers(unittest.TestCase):
 
@@ -114,6 +124,41 @@ class TestDiagnosisHelpers(unittest.TestCase):
         llm_layer.init_diagnoses_table(conn)
         cols = {r[1] for r in conn.execute("PRAGMA table_info(diagnoses)")}
         self.assertIn("engine", cols)
+
+    def test_malformed_alert_is_marked_skipped_and_not_refetched(self):
+        conn = sqlite3.connect(":memory:")
+        self.addCleanup(conn.close)
+        alerts_db.init_alerts_db(conn)
+        llm_layer.init_diagnoses_table(conn)
+        malformed_rows = [
+            (1.0, "{bad json", "{}"),                                     # invalid JSON
+            (2.0, "{}", "{}"),                                            # missing 'raw'/'scaled'
+            (3.0, "null", json.dumps({"raw": {}, "scaled": {}})),         # non-dict metadata
+            (4.0, "{}", "[]"),                                            # non-dict data payload
+            (5.0, "{}", json.dumps({"raw": "bad", "scaled": []})),        # non-dict raw/scaled
+        ]
+        for ts, metadata_json, data_json in malformed_rows:
+            conn.execute(
+                f"INSERT INTO {config.ALERTS_TABLE_NAME} (timestamp, metadata, data) VALUES (?, ?, ?)",
+                (ts, metadata_json, data_json),
+            )
+        conn.execute(
+            f"INSERT INTO {config.ALERTS_TABLE_NAME} (timestamp, metadata, data) VALUES (?, ?, ?)",
+            (6.0, json.dumps(self.METADATA), json.dumps({"raw": self.RAW, "scaled": self.SCALED})),
+        )
+        conn.commit()
+
+        pending = llm_layer.fetch_undiagnosed_alerts(conn)
+        self.assertEqual([r[0] for r in pending], [1, 2, 3, 4, 5, 6])
+        for alert_id, metadata_json, data_json in pending[:5]:
+            llm_layer.process_alert(conn, alert_id, metadata_json, data_json)
+
+        skipped = dict(conn.execute(f"SELECT id, skipped FROM {config.ALERTS_TABLE_NAME}").fetchall())
+        self.assertEqual(skipped, {1: 1, 2: 1, 3: 1, 4: 1, 5: 1, 6: 0})
+        self.assertEqual(conn.execute(f"SELECT COUNT(*) FROM {llm_layer.DIAGNOSES_TABLE_NAME}").fetchone()[0], 0)
+
+        remaining = llm_layer.fetch_undiagnosed_alerts(conn)
+        self.assertEqual([r[0] for r in remaining], [6])
 
     def test_system_wide_explanation_does_not_point_at_a_process(self):
         metrics = [("cpu_usage_percent", 96.0, 4.2)]

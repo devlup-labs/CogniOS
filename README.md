@@ -235,6 +235,11 @@ CogniOS/
 
 ## Getting Started
 
+> **Platform support:** CogniOS is **Linux-only** because it reads Linux kernel interfaces
+> (`/proc`, `/proc/pressure/*`, `/sys`). On Windows, run it inside **WSL2** (Ubuntu
+> recommended). Native Windows and macOS are not supported; `main.py` exits with a clear
+> message on those platforms.
+
 ### Option 1: One-Command Linux Installation (Recommended)
 
 Install the complete CogniOS project (`/opt/cognios`, isolated Python virtual environment, `cognios` CLI, desktop launcher, and `systemd` user daemon service) with a single `curl` command:
@@ -253,6 +258,8 @@ sudo bash install.sh
 ```
 
 > Run the installer with `sudo` from your normal user account (not a root login) so the service and database files are owned by your user.
+
+For unattended installs, set `COGNIOS_START_DAEMON=1` to start the daemon without asking or `COGNIOS_START_DAEMON=0` to skip it (e.g. `sudo COGNIOS_START_DAEMON=0 bash install.sh`). Without a terminal to ask on, the installer leaves the daemon stopped; start it later with `cognios start`.
 
 #### CLI Commands
 

@@ -33,20 +33,12 @@ if not st.session_state.get("_cognios_dependencies_verified", False):
         "Stop this Streamlit process and launch CogniOS through main.py"
     )
 
-    if sys.platform == "win32":
-        st.code(
-            "python -m venv .venv\n"
-            r".venv\Scripts\Activate.ps1" + "\n"
-            "python main.py --install-deps",
-            language="powershell"
-        )
-    else:
-        st.code(
-            "python -m venv .venv\n"
-            "source .venv/bin/activate\n"
-            "python main.py --install-deps",
-            language="bash"
-        )
+    st.code(
+        "python -m venv .venv\n"
+        "source .venv/bin/activate\n"
+        "python main.py --install-deps",
+        language="bash"
+    )
 
     st.stop()
 

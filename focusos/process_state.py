@@ -267,6 +267,12 @@ def is_tracked(pid: int) -> bool:
     return pid in _registry
 
 
+def discard_entry(pid: int) -> None:
+    """Removes a tracked entry without restoring it (e.g. when nice() failed)."""
+    _registry.pop(pid, None)
+    _db_delete(pid)
+
+
 def get_tracked_pids() -> list[int]:
     """Returns a list of all currently tracked PIDs."""
     return list(_registry.keys())

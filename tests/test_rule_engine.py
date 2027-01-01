@@ -1,5 +1,6 @@
 """Unit tests for CogniOS Deterministic Rule Engine."""
 
+import os
 import unittest
 import psutil
 
@@ -225,6 +226,252 @@ class TestRuleEngine(unittest.TestCase):
         # 4. Cycle 3 sustained BROWSING -> transitions to CONFIRMED
         st3 = sm.update(eval_browse, sys_metrics)
         self.assertEqual(st3["state"], WorkloadState.CONFIRMED)
+
+    IDLE_METRICS = {"cpu_usage_percent": 5.0, "memory_used": 4000.0, "core_count": 4}
+
+    @staticmethod
+    def _proc(pid, name, cpu, ram_mb, cmdline=None):
+        """Process dict with an explicit cmdline, so no real process is looked up."""
+        return {"pid": pid, "name": name, "cpu_percent": cpu, "memory_rss_mb": ram_mb,
+                "cmdline": cmdline or [name]}
+
+    def _idle_desktop(self):
+        return [
+            self._proc(900001, "bash", 0.0, 6.0),
+            self._proc(900002, "zsh", 0.2, 8.0),
+            self._proc(900003, "tmux", 0.1, 5.0),
+            self._proc(900004, "gnome-terminal-server", 0.5, 60.0),
+        ]
+
+    def test_10_idle_shells_are_not_coding(self):
+        """Open but idle shells and terminals must not block IDLE."""
+        scores = evaluate(self._idle_desktop(), self.IDLE_METRICS)
+        self.assertEqual(scores["CODING"]["process_count"], 0)
+
+        st = WorkloadStateManager().update(scores, self.IDLE_METRICS)
+        self.assertEqual(st["state"], WorkloadState.IDLE)
+        self.assertEqual(st["workload"], "IDLE")
+
+    def test_11_single_python3_at_3pct_is_not_coding(self):
+        """One low-CPU python3 is dropped even with a large RSS, and is not UNKNOWN either."""
+        procs = self._idle_desktop() + [self._proc(900005, "python3", 3.0, 250.0, ["python3", "app.py"])]
+        scores = evaluate(procs, self.IDLE_METRICS)
+        self.assertEqual(scores["CODING"]["process_count"], 0)
+        self.assertNotIn("UNKNOWN", scores)
+
+        st = WorkloadStateManager().update(scores, self.IDLE_METRICS)
+        self.assertEqual(st["state"], WorkloadState.IDLE)
+        self.assertEqual(st["workload"], "IDLE")
+
+    def test_12_cognios_own_processes_ignored(self):
+        """CogniOS's own processes are skipped by pid and command line; a user's script is not."""
+        procs = [
+            self._proc(os.getpid(), "python3", 25.0, 250.0),
+            self._proc(900006, "python3", 25.0, 250.0, ["python3", "/opt/cognios/cognios_as_daemon.py"]),
+            self._proc(900007, "python3", 25.0, 250.0, ["python3", "train.py"]),
+        ]
+        scores = evaluate(procs, {"cpu_usage_percent": 30.0, "memory_used": 4000.0, "core_count": 4})
+        self.assertEqual([p["pid"] for p in scores["CODING"]["matched_processes"]], [900007])
+        self.assertNotIn("UNKNOWN", scores)
+
+    def test_13_browser_only(self):
+        """A busy browser on its own is BROWSING, with no CODING evidence."""
+        procs = [self._proc(900008, "firefox", 25.0, 900.0)]
+        scores = evaluate(procs, {"cpu_usage_percent": 30.0, "memory_used": 4000.0, "core_count": 4})
+        self.assertGreater(scores["BROWSING"]["process_count"], 0)
+        self.assertEqual(scores["CODING"]["process_count"], 0)
+        self.assertEqual(max(scores, key=lambda b: scores[b]["score"]), "BROWSING")
+
+    def test_14_ide_and_compiler(self):
+        """An IDE stays strong CODING evidence next to a running compiler."""
+        procs = [
+            self._proc(900009, "code", 15.0, 600.0),
+            self._proc(900010, "gcc", 60.0, 200.0),
+            self._proc(900011, "cc1plus", 40.0, 300.0),
+        ]
+        scores = evaluate(procs, {"cpu_usage_percent": 60.0, "memory_used": 4000.0, "core_count": 4})
+        self.assertGreaterEqual(scores["CODING"]["process_count"], 1)
+        self.assertEqual(scores["COMPILATION"]["process_count"], 2)
+
+    def test_15_weak_signal_helper(self):
+        """Shells and interpreters are weak signals, IDEs are not; both still map to CODING."""
+        from focusos.rules.process_vocab import is_weak_signal
+
+        for name in ("bash", "python3.12", "gnome-terminal-server"):
+            self.assertTrue(is_weak_signal(name), name)
+        for name in ("code", "rust-analyzer", "firefox", ""):
+            self.assertFalse(is_weak_signal(name), name)
+        self.assertEqual(match_process_to_bucket("bash"), "CODING")
+
+
+    def test_16_editor_on_cognios_folder_counts(self):
+        """Known editors and compilers count even when their command line mentions CogniOS."""
+        procs = [
+            self._proc(900012, "vim", 1.0, 30.0, ["vim", "/home/u/CogniOS/config.py"]),
+            self._proc(900013, "gcc", 60.0, 200.0, ["gcc", "/home/u/CogniOS/a.c"]),
+            self._proc(900014, "python3", 25.0, 250.0, ["python3", "/home/u/CogniOS/main.py"]),
+        ]
+        scores = evaluate(procs, {"cpu_usage_percent": 30.0, "memory_used": 4000.0, "core_count": 4})
+        self.assertEqual([p["pid"] for p in scores["CODING"]["matched_processes"]], [900012])
+        self.assertEqual(scores["COMPILATION"]["process_count"], 1)
+
+
+class TestRestoreWorkloadStateAndCleanup(unittest.TestCase):
+
+    def setUp(self):
+        import os
+        import tempfile
+        from focusos import process_state
+
+        self.tmp_dir = tempfile.TemporaryDirectory()
+        self.db_path = os.path.join(self.tmp_dir.name, "test.db")
+        self._orig_registry = dict(process_state._registry)
+        process_state._registry.clear()
+
+    def tearDown(self):
+        from focusos import process_state
+
+        process_state._registry.clear()
+        process_state._registry.update(self._orig_registry)
+        self.tmp_dir.cleanup()
+
+    def test_restore_workload_state_logs_event(self):
+        """restore_workload_state(conn) writes all 10 optimization_events columns cleanly."""
+        from unittest.mock import patch
+        import db
+        from focusos.optimisation import restore_workload_state
+
+        conn = db.create_connection(self.db_path)
+        try:
+            db.init_optimization_events_table(conn)
+            with patch("focusos.optimisation.restore_all", return_value=2):
+                restored = restore_workload_state(conn=conn)
+
+            self.assertEqual(restored, 2)
+            row = conn.execute(
+                "SELECT pid, process_name, workload, action, old_value, new_value, reason, success "
+                "FROM optimization_events"
+            ).fetchone()
+            self.assertEqual(
+                row,
+                (
+                    0,
+                    "SYSTEM",
+                    "RESTORE_ALL",
+                    "restore",
+                    "MODIFIED",
+                    "ORIGINAL",
+                    "Restored 2 process priorities to initial values",
+                    1,
+                ),
+            )
+        finally:
+            conn.close()
+
+    def test_restore_workload_state_skips_log_when_zero_restored(self):
+        """restore_workload_state(conn) writes no row when nothing was restored."""
+        from unittest.mock import patch
+        import db
+        from focusos.optimisation import restore_workload_state
+
+        conn = db.create_connection(self.db_path)
+        try:
+            db.init_optimization_events_table(conn)
+            with patch("focusos.optimisation.restore_all", return_value=0):
+                restored = restore_workload_state(conn=conn)
+
+            self.assertEqual(restored, 0)
+            count = conn.execute("SELECT COUNT(*) FROM optimization_events").fetchone()[0]
+            self.assertEqual(count, 0)
+        finally:
+            conn.close()
+
+    def _make_mock_proc(self, pid, name, initial_nice=0, set_nice_exc=None, affinity_exc=None):
+        class MockProc(psutil.Process):
+            def __init__(self):
+                self._pid = pid
+                self.info = {"pid": pid, "name": name}
+                self._nice = initial_nice
+
+            def name(self):
+                return name
+
+            def create_time(self):
+                return 1000.0
+
+            def nice(self, val=None):
+                if val is not None:
+                    if set_nice_exc is not None:
+                        raise set_nice_exc
+                    self._nice = val
+                return self._nice
+
+            def cpu_affinity(self, aff=None):
+                if aff is not None and affinity_exc is not None:
+                    raise affinity_exc
+                return [0, 1]
+
+            def ionice(self, *args):
+                return None
+
+        return MockProc()
+
+    def test_apply_policy_discards_newly_saved_entry_on_nice_failure(self):
+        """Failed proc.nice() removes newly added entries from memory and SQLite."""
+        import sqlite3
+        from unittest.mock import patch
+        from focusos import process_state
+        from focusos.optimisation import apply_policy
+
+        proc_target = self._make_mock_proc(
+            401, "gcc", initial_nice=0, set_nice_exc=psutil.AccessDenied(401)
+        )
+        proc_bg = self._make_mock_proc(
+            402, "spotify", initial_nice=0, set_nice_exc=psutil.NoSuchProcess(402)
+        )
+        proc_affinity_fail = self._make_mock_proc(
+            403, "clang", initial_nice=0, affinity_exc=psutil.AccessDenied(403)
+        )
+        proc_already_tracked = self._make_mock_proc(
+            404, "make", initial_nice=0, set_nice_exc=psutil.AccessDenied(404)
+        )
+
+        orig_save = process_state._db_save
+        orig_delete = process_state._db_delete
+        with patch.object(process_state, "_db_save", side_effect=lambda p, d: orig_save(p, d, self.db_path)), \
+             patch.object(process_state, "_db_delete", side_effect=lambda p: orig_delete(p, self.db_path)), \
+             patch("psutil.process_iter", return_value=[proc_target, proc_bg, proc_affinity_fail, proc_already_tracked]), \
+             patch("focusos.optimisation.is_protected", return_value=False), \
+             patch("focusos.optimisation.get_min_settable_nice", return_value=-20):
+
+            # Pre-seed an already-tracked process before apply_policy runs.
+            self.assertTrue(process_state.save_original(proc_already_tracked, "PRIOR"))
+
+            policy = {
+                "workload": "COMPILATION",
+                "target_bucket_nice": -10,
+                "background_nice": 7,
+                "affinity_pin": True,
+            }
+            actions = apply_policy(policy, {"workload": "COMPILATION", "target_pids": [401, 403, 404]})
+
+        # Unmodified PIDs whose nice() failed must be discarded.
+        self.assertFalse(process_state.is_tracked(401))
+        self.assertFalse(process_state.is_tracked(402))
+        # PID whose nice() succeeded (even if cpu_affinity failed) must stay tracked.
+        self.assertTrue(process_state.is_tracked(403))
+        # Previously tracked PID must remain tracked even when a later nice() fails.
+        self.assertTrue(process_state.is_tracked(404))
+        self.assertTrue(any(a["pid"] == 401 and a["action"] == "nice_failed" and not a["success"] for a in actions))
+
+        conn = sqlite3.connect(self.db_path)
+        try:
+            saved_pids = {
+                row[0] for row in conn.execute("SELECT pid FROM process_state_registry").fetchall()
+            }
+        finally:
+            conn.close()
+        self.assertEqual(saved_pids, {403, 404})
 
 
 if __name__ == "__main__":

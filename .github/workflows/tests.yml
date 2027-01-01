@@ -20,6 +20,8 @@ jobs:
       # comparisons). Style rules can be enabled module by module later.
       - name: Ruff (errors only)
         run: pipx run ruff check --select E9,F63,F7,F82 --output-format github .
+      # installer.yml runs install.sh and uninstall.sh for real on Ubuntu,
+      # Fedora and Arch.
       - name: Shell scripts parse
         run: for f in *.sh; do bash -n "$f"; done
 
@@ -42,7 +44,7 @@ jobs:
       - name: Install core dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install psutil numpy pandas "scikit-learn>=1.9,<1.10" joblib sqlalchemy python-dotenv requests
+          pip install psutil numpy pandas "scikit-learn>=1.9,<1.10" joblib sqlalchemy python-dotenv requests rrcf "setuptools<81"
 
       - name: Check syntax of every module
         run: python -m compileall -q .
