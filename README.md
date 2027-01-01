@@ -166,6 +166,17 @@ Interactive cyber-observability interface with 4 specialized views:
 - **`focusos_view.py`**: Active workload state banner, ML confidence radar, CPU/RAM attribution gauges, and live `nice` scheduling adjustment logs.
 - **`blackbox_view.py`**: Interactive 30-minute timeline scrubber (`Live`, `-5m`, `-15m`, `-30m`), Z-Score (`σ`) anomaly chart, forensic causal chain, and Groq AI Synthesis terminal.
 
+#### Your usual week
+
+In **System Overview**, choose CPU, Memory or I/O pressure to see the mean
+for each weekday and local hour. Hover over a cell for its standard deviation
+and sample count. Blank cells have no readings for the selected metric.
+
+The daemon processes new telemetry at startup and hourly. It stores each
+batch and its checkpoint in one transaction. After 14,400 readings in a
+weekday/hour bucket, each new reading gets a fixed weight of 1/14,400.
+Older readings gradually lose influence while the sample count keeps growing.
+
 ---
 
 ## Repository Structure
