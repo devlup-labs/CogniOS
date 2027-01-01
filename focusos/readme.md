@@ -71,6 +71,15 @@ Traditional OS schedulers are workload-agnostic. They don't know if the user is 
 - **Label Dictionary Mapping:** The mapping from cluster number to workload category is done via a predefined dictionary mapping.
 - **Threshold:** If the prediction confidence score for any individual workload category exceeds **80%**, the optimization layer triggers to actively prioritize that specific process.
 
+### Rule Engine: Strong and Weak Coding Signals
+
+The rule engine (`rules/rule_engine.py`) matches process names to workloads using `rules/process_vocab.py`. `CODING` names come in two strengths:
+
+- **Strong** (IDEs, editors, language servers): count as coding evidence whenever they are running.
+- **Weak** (shells, terminals, `tmux`, `git`, and interpreters such as `python3` and `node`): open on almost every desktop, so they count only when the process uses at least `RULE_WEAK_SIGNAL_CPU_THRESHOLD` CPU (default 10%, set in `config.py`). Below that they are ignored, however much RAM they use, so an idle desktop with a terminal open stays `IDLE`.
+
+CogniOS's own processes are ignored. They are recognised by pid, or by a command line that contains `cognios` or the project folder. The command line is checked only for weak and unrecognised names, so an editor or compiler working in a CogniOS folder still counts.
+
 ---
 
 ## 3. File Structure
