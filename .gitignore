@@ -42,6 +42,7 @@ hist.md
 .cognios_daemon.pid
 
 config_overrides.json
+groq_model_status.json
 
 # Logs
 logs/
