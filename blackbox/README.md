@@ -166,9 +166,15 @@ returns:
 
 Each event also contains `top_processes`, up to three deterministic process/app
 contributors ranked by incident CPU/RAM rise versus the preceding five-minute
-baseline. Child processes are grouped under an observed parent app. Per-process
-I/O ranking is unavailable because `layer2_proc` does not collect per-process
-I/O counters. System-wide Disk I/O storm detection remains available.
+baseline. Child processes are grouped under an observed parent app. Attribution
+requires a `layer2_proc` row timestamped during the incident, including its
+endpoints; brief incidents with no such row have no reported contributors.
+Layer 2 records peaks from a roughly five-second sampling cycle with a single
+write timestamp, not the time of each peak, so a row timestamped during an
+incident can include values sampled before it. It also stores only the top five
+CPU and RAM processes. Attribution is an indication, not proof of causation.
+Per-process I/O ranking is unavailable because `layer2_proc` does not collect
+per-process I/O counters. System-wide Disk I/O storm detection remains available.
 `replay()` can receive synthetic `process_rows` for tests, or read `layer2_proc`
 from `process_db_path` (the normal telemetry database by default).
 

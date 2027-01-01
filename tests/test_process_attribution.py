@@ -43,6 +43,28 @@ class TestProcessAttribution(unittest.TestCase):
         self.assertEqual(result[0]["cpu_rise"], 85.0)
         self.assertNotIn("steady", [item["name"] for item in result])
 
+    def test_no_attribution_without_an_incident_snapshot(self):
+        baseline = snapshot(0, proc(1, 0, "innocent", 1, 10))
+        self.assertEqual(attribute_processes([baseline], 10, 11), [])
+        for timestamp in (11.001, 1800):
+            future = snapshot(timestamp, proc(1, 0, "innocent", 80, 100))
+            for rows in ([future], [baseline, future]):
+                with self.subTest(timestamp=timestamp, has_baseline=len(rows) == 2):
+                    self.assertEqual(attribute_processes(rows, 10, 11), [])
+
+    def test_incident_boundaries_are_inclusive_and_future_is_ignored(self):
+        baseline = snapshot(0, proc(1, 0, "worker", 1, 10))
+        future = snapshot(12, proc(1, 0, "worker", 90, 200))
+        for timestamp, start, end in ((10, 10, 11), (11, 10, 11), (10, 10, 10)):
+            with self.subTest(timestamp=timestamp, start=start, end=end):
+                during = snapshot(timestamp, proc(1, 0, "worker", 10, 20))
+                result = attribute_processes([baseline, during, future], start, end)
+                self.assertEqual(len(result), 1)
+                self.assertEqual(result[0]["name"], "worker")
+                self.assertEqual(result[0]["cpu_rise"], 9.0)
+                self.assertEqual(result[0]["ram_rise"], 10.0)
+                self.assertEqual(result[0]["first_rise"], timestamp)
+
     def test_missing_metrics_use_available_dimensions(self):
         rows = [
             snapshot(t, proc(30, 1, "worker", ram=10))
@@ -186,6 +208,32 @@ class TestProcessAttribution(unittest.TestCase):
             self.assertIn("culprit", context)
             self.assertIn("Disk read high", context)
             self.assertNotIn("I/O +", context)
+            conn.close()
+
+    def test_replay_does_not_report_a_process_seen_only_after_incident(self):
+        start = 1_700_000_000
+        conn = sqlite3.connect(":memory:")
+        try:
+            recorder.create_blackbox_table(conn)
+            conn.executemany(
+                "INSERT INTO blackbox_telemetry "
+                "(timestamp, cpu_usage_percent, memory_percent, total_processes) "
+                "VALUES (?, ?, ?, ?)",
+                [(start + i, 95.0 if 20 <= i <= 24 else 10.0, 40.0, 1)
+                 for i in range(60)],
+            )
+            rows = [
+                snapshot(start + 10, proc(1, 0, "innocent", 1, 10)),
+                snapshot(start + 50, proc(1, 0, "innocent", 80, 100)),
+            ]
+            result = replay(conn, crash_time=start + 59, process_rows=rows)
+            event = next(item for item in result["events"] if item["type"] == "cpu_spike")
+            self.assertEqual((event["timestamp"], event["end_timestamp"]),
+                             (start + 20, start + 24))
+            self.assertEqual(event["top_processes"], [])
+            context = build_llm_context(conn, crash_time=start + 59, process_rows=rows)
+            self.assertNotIn("innocent", context)
+        finally:
             conn.close()
 
     def test_real_layer2_schema_reads_ram_peak_column(self):

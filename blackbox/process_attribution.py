@@ -309,8 +309,9 @@ def attribute_processes(
 
     ``rows`` are the ``layer2_proc`` snapshots.  The return value is stable
     for the same input: ties are resolved by score, earliest onset, app name,
-    and PID.  Each item includes CPU/RAM rises, making it
-    suitable for both the dashboard and the BlackBox LLM context.
+    and PID. Each item includes CPU/RAM rises, making it suitable for both the
+    dashboard and the BlackBox LLM context. No attribution is returned when
+    no snapshot is timestamped within the incident, including its endpoints.
     """
 
     start = _timestamp(incident_start)
@@ -326,12 +327,6 @@ def attribute_processes(
     before_start = start - max(0.0, float(baseline_seconds))
     baseline = [item for ts, item in snapshots if before_start <= ts < start]
     during = [item for ts, item in snapshots if start <= ts <= end]
-    # A one-sample event may sit between layer2 ticks. Include the nearest
-    # snapshot at/after the event if the exact interval had no layer2 row.
-    if not during:
-        after = [(ts, item) for ts, item in snapshots if ts >= start]
-        if after:
-            during = [after[0][1]]
     if not during:
         return []
 
