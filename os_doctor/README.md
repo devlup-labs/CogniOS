@@ -156,8 +156,8 @@ count, mean and p95 latency in milliseconds, peak sampled process RSS in MB,
 and predictor-thread CPU percentage. Each sample covers scoring and prediction
 together, excluding input preparation, alert writes and sleep. RSS is sampled
 immediately afterwards across the benchmark process, so it can miss brief
-peaks. CPU percentage divides the predictor thread's CPU time by elapsed
-inference time and excludes other threads.
+peaks. CPU percentage divides the predictor thread's CPU time by the full
+benchmark duration (including warm-up and idle intervals) and excludes other threads.
 
 Safety limits:
 

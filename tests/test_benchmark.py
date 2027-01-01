@@ -187,7 +187,7 @@ class TestMarkdownReport(unittest.TestCase):
         self.assertIn("Linux 6.8.0", markdown)
         self.assertIn("coding (workload id 2)", markdown)
         self.assertIn("## Summary", markdown)
-        report["detector_overhead"] = benchmark.DetectorProfiler().summary()
+        report["detector_overhead"] = benchmark.DetectorProfiler().summary(1.0)
         with tempfile.TemporaryDirectory() as directory:
             json_file, md_file = benchmark._write_reports(report, directory)
             self.assertIn('"detector_overhead"', json_file.read_text(encoding="utf-8"))
@@ -240,14 +240,18 @@ class TestDetectorProfiler(unittest.TestCase):
                 )
         self.assertEqual(errors, [])
         self.assertTrue(ready.is_set())
-        self.assertEqual(profiler.summary()["predictions"], 1)
+        self.assertEqual(profiler.summary(1.0)["predictions"], 1)
 
     def test_empty_and_failed_inference(self):
         profiler = benchmark.DetectorProfiler()
-        with self.assertRaises(ValueError), profiler.measure():
+        def predict():
             raise ValueError("failed prediction")
-        self.assertEqual(profiler.summary()["predictions"], 0)
-        self.assertIn("No completed", benchmark.format_overhead(profiler.summary()))
+
+        with self.assertRaises(ValueError):
+            with profiler.measure():
+                predict()
+        self.assertEqual(profiler.summary(1.0)["predictions"], 0)
+        self.assertIn("No completed", benchmark.format_overhead(profiler.summary(1.0)))
 
     def test_overhead_statistics(self):
         profiler = benchmark.DetectorProfiler()
@@ -260,13 +264,16 @@ class TestDetectorProfiler(unittest.TestCase):
         ):
             with profiler.measure():
                 pass
-            self.assertEqual(profiler.summary()["p95_ms"], 1)
+            self.assertEqual(profiler.summary(1.0)["p95_ms"], 1)
             with profiler.measure():
                 pass
-        stats = profiler.summary()
+        stats = profiler.summary(1.0)
         self.assertEqual(stats["mean_ms"], 2)
         self.assertAlmostEqual(stats["p95_ms"], 2.9)
-        self.assertEqual(stats["thread_cpu_percent"], 25)
+        # 1 ms of CPU across a one-second run, including idle time.
+        self.assertAlmostEqual(stats["thread_cpu_percent"], 0.1)
+        self.assertAlmostEqual(profiler.summary(2.0)["thread_cpu_percent"], 0.05)
+        self.assertIsNone(profiler.summary(0)["thread_cpu_percent"])
         self.assertEqual(stats["peak_sampled_rss_mb"], 8)
         self.assertIn("p95 2.900 ms", benchmark.format_overhead(stats))
 

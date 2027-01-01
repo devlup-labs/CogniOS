@@ -432,7 +432,7 @@ class DetectorProfiler:
         self.wall_ns.append(time.perf_counter_ns() - start)
         self.peak_rss = max(self.peak_rss, self.process.memory_info().rss)
 
-    def summary(self):
+    def summary(self, run_seconds):
         total = sum(self.wall_ns)
         count = len(self.wall_ns)
         return {
@@ -440,7 +440,9 @@ class DetectorProfiler:
             "mean_ms": total / count / 1e6 if count else None,
             "p95_ms": float(np.percentile(self.wall_ns, 95)) / 1e6 if count else None,
             "peak_sampled_rss_mb": self.peak_rss / MB if count else None,
-            "thread_cpu_percent": 100 * self.cpu_ns / total if total else None,
+            "thread_cpu_percent": (
+                100 * self.cpu_ns / (run_seconds * 1e9) if count and run_seconds > 0 else None
+            ),
         }
 
 
@@ -954,7 +956,7 @@ def run_benchmark(args, stop_event=None):
             ],
             "alerts": alerts,
             "score": score,
-            "detector_overhead": profiler.summary(),
+            "detector_overhead": profiler.summary(total_sec),
             "thread_errors": errors[-10:],
             "notes": [
                 "Telemetry, alerts and temporary fault files stayed inside a temporary directory that was removed at exit.",
