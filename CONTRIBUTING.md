@@ -27,6 +27,7 @@ python3 -m venv .venv && source .venv/bin/activate   # Python 3.11+ required
 pip install psutil numpy pandas "scikit-learn>=1.9,<1.10" joblib sqlalchemy python-dotenv requests xgboost
 
 PYTHONPATH=. python -m unittest discover tests      # must pass before you open a PR
+pipx run ruff check --select E9,F .                 # same rules as the lint job
 ```
 
 Add the UI packages only if you work on the dashboard:

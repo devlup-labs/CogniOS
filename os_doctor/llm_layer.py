@@ -5,7 +5,7 @@ import math
 import re
 import sqlite3
 from decimal import Decimal, InvalidOperation, ROUND_HALF_EVEN, ROUND_HALF_UP, localcontext
-from typing import Any, Dict, Optional
+from typing import Dict, Optional
 
 try:
     from groq import Groq
@@ -27,11 +27,11 @@ from dotenv import load_dotenv
 load_dotenv()
 
 try:
-    from notifier import notify, notify_critical
+    from notifier import notify_critical
 except ImportError:
     import sys
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    from notifier import notify, notify_critical
+    from notifier import notify_critical
 
 # ---------------------------------------------------------------------------
 # Config

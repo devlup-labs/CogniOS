@@ -11,7 +11,7 @@ import sklearn
 from os_doctor.alerts_db import save_model_status, write_to_alerts_table
 from os_doctor.model_versions import training_version
 from os_doctor.sustained import SustainedDetector
-from os_doctor.featuring import get_inference_payload_predict, ML_FEATURES, scale_features
+from os_doctor.featuring import get_inference_payload_predict, ML_FEATURES
 from config import DB_PATH, WORKLOADS
 
 logger = logging.getLogger(__name__)

@@ -1,13 +1,11 @@
 import os
 import sys
-import time
 import sqlite3
 import numpy as np
 import pandas as pd
 import joblib
 from sklearn.cluster import KMeans
 from sklearn.preprocessing import StandardScaler
-import matplotlib.pyplot as plt
 
 #path setup so imports work from anywhere
 
@@ -24,7 +22,6 @@ if PROJECT_ROOT not in sys.path:
     sys.path.append(PROJECT_ROOT)    # Add project root to Python module search path
 
 from config import DB_PATH
-from focusos.sliding_window import get_window_from_db
 from focusos.feature_engineer import extract_features
 
 N_CLUSTERS = 6   # Matches: Coding, Gaming, Compiling, Video_Call, Idle,browsing
@@ -283,7 +280,7 @@ def train_kmeans(X_scaled: np.ndarray, n_clusters: int = N_CLUSTERS) -> KMeans:
     print(f"[cluster_trainer] Final inertia: {model.inertia_:.2f}")
  
     unique, counts = np.unique(model.labels_, return_counts=True)
-    print(f"\n[cluster_trainer] Cluster size distribution:")    #this will give the bar graph representation for checking
+    print("\n[cluster_trainer] Cluster size distribution:")    #this will give the bar graph representation for checking
     for cid, count in zip(unique, counts):
         pct = 100 * count / len(model.labels_)
         bar = "█" * int(pct / 2)
@@ -295,8 +292,7 @@ def train_kmeans(X_scaled: np.ndarray, n_clusters: int = N_CLUSTERS) -> KMeans:
 
 def inspect_clusters(
     model: KMeans,
-    df_clean: pd.DataFrame,
-    scaler: StandardScaler
+    df_clean: pd.DataFrame
 ) -> None:
     """
     Prints a detailed summary of each cluster's characteristics.
@@ -307,7 +303,6 @@ def inspect_clusters(
     ARGS:
         model:    fitted KMeans model
         df_clean: original (unscaled) feature DataFrame (NaN rows dropped)
-        scaler:   the fitted StandardScaler (to inverse-transform centroids)
     """
     print("\n" + "="*70)
     print(" CLUSTER INSPECTION — Read this to assign workload labels")
@@ -315,13 +310,6 @@ def inspect_clusters(
  
     df_labeled = df_clean.copy()
     df_labeled["cluster_id"] = model.labels_
- 
-    centroids_original = scaler.inverse_transform(model.cluster_centers_)  #show the centroid in unscaled
-    centroids_df = pd.DataFrame(
-        centroids_original,
-        columns=df_clean.columns,
-        index=[f"Cluster_{i}" for i in range(model.n_clusters)]
-    )
  
     for cid in range(model.n_clusters):
         subset = df_labeled[df_labeled["cluster_id"] == cid]
@@ -405,7 +393,7 @@ def generate_pseudo_labels(
     df_out["workload_label"] = [cluster_to_workload.get(c, f"Unknown_{c}")
                                  for c in model.labels_]
  
-    print(f"\n[cluster_trainer] Pseudo-label distribution:")
+    print("\n[cluster_trainer] Pseudo-label distribution:")
     print(df_out["workload_label"].value_counts().to_string())
  
     return df_out
@@ -443,7 +431,7 @@ def save_models(model: KMeans, scaler: StandardScaler, save_dir: str = MODELS_DI
     joblib.dump(scaler,          scaler_path)
     joblib.dump(FEATURE_COLUMNS, cols_path)
  
-    print(f"\n[cluster_trainer] Models saved:")
+    print("\n[cluster_trainer] Models saved:")
     print(f"  KMeans  → {model_path}")
     print(f"  Scaler  → {scaler_path}")
     print(f"  Columns → {cols_path}")
@@ -533,8 +521,8 @@ def load_from_csv(csv_path: str) -> pd.DataFrame:
     # we want it to discover clusters on its own
     if "workload_label" in df.columns:
         df = df.drop(columns=["workload_label"])
-        print(f"[load_csv] Dropped workload_label column "
-              f"(KMeans is unsupervised)")
+        print("[load_csv] Dropped workload_label column "
+              "(KMeans is unsupervised)")
     
     # keep only the feature columns in correct order
     available = [c for c in FEATURE_COLUMNS if c in df.columns]
@@ -606,7 +594,7 @@ def run_training_pipeline(
     model = train_kmeans(X_scaled, n_clusters=N_CLUSTERS)
  
     # ── 5. Inspect clusters 
-    inspect_clusters(model, df_clean, scaler)
+    inspect_clusters(model, df_clean)
  
     # ── 6. Save models 
     save_models(model, scaler)
@@ -619,7 +607,7 @@ def run_training_pipeline(
         out_path = os.path.join(MODELS_DIR, "pseudo_labeled_dataset.csv")
         df_labeled.to_csv(out_path, index=False)
         print(f"\n[cluster_trainer] Pseudo-labeled dataset saved → {out_path}")
-        print(f"[cluster_trainer] Feed this into classifier.py to train XGBoost")
+        print("[cluster_trainer] Feed this into classifier.py to train XGBoost")
         return df_labeled
  
     print("\n[cluster_trainer] Training complete.")

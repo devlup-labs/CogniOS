@@ -5,7 +5,6 @@ Provides genuine, continuous per-process resource telemetry directly from Linux 
 lifecycle to prevent reuse corruption, and reporting complete process governance metrics.
 """
 
-import os
 import time
 import threading
 from datetime import datetime, timezone

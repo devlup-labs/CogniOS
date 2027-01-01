@@ -5,7 +5,7 @@ import sqlite3
 import json 
 import time
 
-from config import ALERTS_DB_PATH, ALERTS_TABLE_NAME, DB_PATH
+from config import ALERTS_DB_PATH, ALERTS_TABLE_NAME
 
 def _harden_connection(conn):
     """Best-effort per-connection pragmas. journal_mode is a one-time, whole-file
@@ -64,30 +64,35 @@ def read_model_status(db_path):
 def init_alerts_db(conn=None):
     """
     Initializes alerts table matching OS Doctor specifications.
+    A supplied connection stays open. Otherwise this function opens its own
+    connection and closes it even if initialization fails.
     """
-    should_close = False
-    if conn is None:
+    should_close = conn is None
+    if should_close:
         conn = create_connection(ALERTS_DB_PATH)
-        should_close = True
+    try:
+        conn.execute(f'''
+            CREATE TABLE IF NOT EXISTS {ALERTS_TABLE_NAME} (
+                id        INTEGER PRIMARY KEY AUTOINCREMENT,
+                timestamp REAL NOT NULL,
+                metadata  TEXT NOT NULL,
+                data      TEXT NOT NULL,
+                skipped   INTEGER NOT NULL DEFAULT 0
+            )
+        ''')
+        cursor = conn.cursor()
+        cursor.execute(f"PRAGMA table_info({ALERTS_TABLE_NAME})")
+        cols = {row[1] for row in cursor.fetchall()}
+        if "skipped" not in cols:
+            try:
+                conn.execute(f"ALTER TABLE {ALERTS_TABLE_NAME} ADD COLUMN skipped INTEGER NOT NULL DEFAULT 0")
+            except sqlite3.OperationalError:
+                pass
+        conn.commit()
+    finally:
+        if should_close:
+            conn.close()
 
-    conn.execute(f'''
-        CREATE TABLE IF NOT EXISTS {ALERTS_TABLE_NAME} (
-            id        INTEGER PRIMARY KEY AUTOINCREMENT,
-            timestamp REAL NOT NULL,
-            metadata  TEXT NOT NULL,
-            data      TEXT NOT NULL,
-            skipped   INTEGER NOT NULL DEFAULT 0
-        )
-    ''')
-    cursor = conn.cursor()
-    cursor.execute(f"PRAGMA table_info({ALERTS_TABLE_NAME})")
-    cols = {row[1] for row in cursor.fetchall()}
-    if "skipped" not in cols:
-        try:
-            conn.execute(f"ALTER TABLE {ALERTS_TABLE_NAME} ADD COLUMN skipped INTEGER NOT NULL DEFAULT 0")
-        except sqlite3.OperationalError:
-            pass
-    conn.commit()
 
 def write_to_alerts_table(data, metadata, db_path=None):
     """

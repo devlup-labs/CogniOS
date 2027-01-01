@@ -4,7 +4,6 @@ import streamlit as st
 import plotly.graph_objects as go
 import dashboard.data_provider as dp
 from dashboard.views.live_fragment import live_fragment
-import config
 
 
 @live_fragment
