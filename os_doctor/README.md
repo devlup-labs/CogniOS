@@ -261,3 +261,18 @@ Upon anomaly detection, packages both raw (human-readable) and scaled metric pay
 - Computes the issue label, severity and confidence with fixed rules, so they are consistent every time.
 - Asks an LLM for a one-sentence cause and one suggested action: Groq (`GROQ_API_KEY`, `GROQ_MODEL`), then Gemini (`GEMINI_API_KEY`). If neither answers, `build_rule_based_explanation()` writes the cause from the measured values only.
 - Caches explanations for 5 minutes per (process, score) so repeated alerts don't re-call the API, and sends a desktop notification for High/Critical diagnoses (rate-limited).
+
+### Sustained resource alerts
+
+OS Doctor also checks each metric against up to 60 recent samples for the
+current workload. After three samples the limit is the median plus the
+largest of six scaled median absolute deviations, 10% of the absolute
+median or a metric specific minimum rise (see MIN_RISE in sustained.py).
+Once a spike lasts long enough, readings enter the rolling baseline again.
+Each episode alerts at most once. A new episode must start after cooldown.
+
+Set `COGNIOS_SUSTAIN_SECONDS` (default 10) to adjust how long a metric must
+stay high and `COGNIOS_COOLDOWN_SECONDS` (default 60) to space out repeat
+alerts per metric. Both accept nonnegative seconds. Isolation Forest can
+still alert immediately. When both fire together, one alert records both
+sources in `detectors` and the affected metrics in `triggered_features`.

@@ -254,6 +254,8 @@ sudo bash install.sh
 
 > Run the installer with `sudo` from your normal user account (not a root login) so the service and database files are owned by your user.
 
+For unattended installs, set `COGNIOS_START_DAEMON=1` to start the daemon without asking or `COGNIOS_START_DAEMON=0` to skip it (e.g. `sudo COGNIOS_START_DAEMON=0 bash install.sh`). Without a terminal to ask on, the installer leaves the daemon stopped; start it later with `cognios start`.
+
 #### CLI Commands
 
 ```bash
@@ -379,16 +381,3 @@ This project is released under the [MIT License](LICENSE).
 ---
 >
 > This project has **no affiliation with, and is not endorsed by or connected to, [cognios.ai](https://cognios.ai) or its owner**. The name is used here solely to identify this student project and not for any commercial product or service.
-
-### Sustained resource alerts
-
-OS Doctor also checks each metric against up to 60 recent samples for the
-current workload. After three samples the limit is the median plus the
-largest of six scaled median absolute deviations, 10% of the absolute
-median or 0.01. Readings above the limit stay out of the baseline.
-
-Set `COGNIOS_SUSTAIN_SECONDS` (default 10) to adjust how long a metric must
-stay high and `COGNIOS_COOLDOWN_SECONDS` (default 60) to space out repeat
-alerts per metric. Both accept nonnegative seconds. Isolation Forest can
-still alert immediately. When both fire together, one alert records both
-sources in `detectors` and the affected metrics in `triggered_features`.
