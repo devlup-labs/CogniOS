@@ -1609,3 +1609,18 @@ System operating normally with active real-time telemetry streaming.
                 conn.close()
             except Exception:
                 pass
+
+
+def get_usage_profile(metric):
+    """Older databases have no profile until the updated daemon starts."""
+    if not os.path.isfile(DB_PATH):
+        return []
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        if not conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='usage_profile'"
+        ).fetchone():
+            return []
+        return conn.execute(
+            "SELECT weekday, hour, mean, std, samples FROM usage_profile WHERE metric = ?",
+            (metric,),
+        ).fetchall()

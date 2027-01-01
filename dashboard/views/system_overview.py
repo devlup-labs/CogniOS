@@ -334,4 +334,4 @@ def render_usage_profile():
     chart.update_yaxes(autorange="reversed")
     chart.update_layout(height=330, margin=dict(l=0, r=0, t=10, b=0))
     st.plotly_chart(chart, width="stretch")
-    st.caption("Local time. Blank hours have no samples.")
+    st.caption("Local time. Recent readings carry more weight after 14,400 samples per hour slot. Blank hours have no samples.")

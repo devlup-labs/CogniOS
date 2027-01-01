@@ -9,6 +9,9 @@ import db
 
 
 BATCH_SIZE = 1000
+# At one sample per second, four full visits to the same weekday/hour.
+# Keep the lifetime sample count for consumers, but bound its statistical weight.
+MAX_WEIGHT = 4 * 3600
 
 
 def update_batch(conn, limit=BATCH_SIZE):
@@ -40,21 +43,24 @@ def update_batch(conn, limit=BATCH_SIZE):
                         WHERE weekday = ? AND hour = ? AND metric = ?
                     """, key).fetchone()
                     mean, std, count = previous or (0, 0, 0)
-                    stats[key] = mean, std ** 2 * count, count
+                    stats[key] = mean, std ** 2, count
 
-                # Welford update with population variance (M2 / count).
-                mean, m2, count = stats[key]
+                # Weighted Welford. Once saturated, both moments decay at
+                # the same rate, even across checkpoints and daemon restarts.
+                mean, variance, count = stats[key]
+                alpha = 1.0 / min(count + 1, MAX_WEIGHT)
                 delta = value - mean
-                mean += delta / (count + 1)
-                stats[key] = mean, m2 + delta * (value - mean), count + 1
+                mean += alpha * delta
+                variance = (1 - alpha) * (variance + alpha * delta * delta)
+                stats[key] = mean, variance, count + 1
 
         conn.executemany("""
             INSERT INTO usage_profile (weekday, hour, metric, mean, std, samples)
             VALUES (?, ?, ?, ?, ?, ?)
             ON CONFLICT(weekday, hour, metric) DO UPDATE SET
                 mean = excluded.mean, std = excluded.std, samples = excluded.samples
-        """, [(*key, mean, math.sqrt(m2 / count), count)
-              for key, (mean, m2, count) in stats.items()])
+        """, [(*key, mean, math.sqrt(variance), count)
+              for key, (mean, variance, count) in stats.items()])
         conn.execute("INSERT OR REPLACE INTO usage_checkpoint VALUES (1, ?)", (rows[-1][0],))
         return len(rows)
 

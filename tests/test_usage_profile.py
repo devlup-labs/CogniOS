@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import db
 from usage_profile import run_profile_worker, update_batch
@@ -46,6 +46,18 @@ class TestUsageProfile(unittest.TestCase):
         self.add("2026-01-19T10:00", 20)
         update_batch(self.conn)
         self.assertAlmostEqual(self.rows()[0][4], (200 / 3) ** 0.5)
+
+    @patch("usage_profile.MAX_WEIGHT", 2)
+    def test_old_data_loses_weight_across_checkpoints(self):
+        for value in (0, 0, 100, 100):
+            self.add("2026-01-05T10:00", value)
+        update_batch(self.conn, limit=3)
+        self.assertEqual(self.rows()[0][3:], (50, 50, 3))
+        update_batch(self.conn)
+        mean, std, samples = self.rows()[0][3:]
+        self.assertEqual(samples, 4)
+        self.assertEqual(mean, 75)
+        self.assertAlmostEqual(std ** 2, 1875)
 
     def test_local_week_boundary_and_invalid_timestamp(self):
         self.add("bad", 30)
