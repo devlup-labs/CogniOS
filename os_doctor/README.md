@@ -279,8 +279,23 @@ Upon anomaly detection, packages both raw (human-readable) and scaled metric pay
 - Ranks system metrics by how far they deviate from the baseline (scaled value).
 - Computes the issue label, severity and confidence with fixed rules, so they are consistent every time.
 - Asks an LLM for a one-sentence cause and one suggested action: Groq (`GROQ_API_KEY`, `GROQ_MODEL`), then Gemini (`GEMINI_API_KEY`). If neither answers, `build_rule_based_explanation()` writes the cause from the measured values only.
-- Caches explanations for 5 minutes per (process, score) so repeated alerts don't re-call the API, and sends a desktop notification for High/Critical diagnoses (rate-limited).
+- Caches explanations for 5 minutes per (process, issue) so repeated alerts don't re-call the API, and sends a desktop notification for High/Critical diagnoses (rate-limited).
 - Marks malformed alert rows (`skipped = 1` in `alerts`) so they are not re-fetched on every poll cycle.
+
+### Explanation cooldown
+
+OS Doctor caches successful LLM explanations for five minutes per process name
+and issue (or per issue when no process is identified). It compares the original
+top system metrics by name and the process peak: percentage values allow one
+percentage point of change (including PSI averages and `cpu_iowait_time`).
+Other values allow 5% of the original magnitude
+(exactly zero must remain zero). Changed metric sets and non-finite values are
+not reusable. Numbers quoted in the cause or suggested action are checked at
+their quoted precision. Changes to unquoted PIDs or scaled scores alone do
+not prevent reuse. If a quoted value changes or the metrics drift too far,
+the current alert receives a rule-based explanation until the cooldown expires.
+Reused answers have ` (cached)` appended to their engine. Failed LLM calls are
+not cached, so the next alert can retry.
 
 ### Sustained resource alerts
 
