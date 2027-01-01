@@ -6,9 +6,7 @@ import config
 from blackbox.recorder import get_window_rows
 from blackbox.process_attribution import (
     attribute_incident_processes,
-    attribute_processes,
     load_layer2_rows,
-    rank_processes,
 )
 
 # Samples above the limit that are closer together than this belong to one incident.
@@ -271,12 +269,10 @@ def build_llm_context(conn, crash_time: float = None,
         for process in top_processes[:3]:
             cpu_rise = process.get('cpu_rise', 0.0)
             ram_rise = process.get('ram_rise', 0.0)
-            io_rise = process.get('io_rise')
-            io_text = f", I/O +{io_rise:.2f}" if io_rise is not None else ""
             process_lines.append(
                 f"  {process.get('rank', '?')}. {process.get('name', 'unknown')} "
                 f"(score {process.get('score', 0.0):.3f}; CPU +{cpu_rise:.2f}, "
-                f"RAM +{ram_rise:.2f}{io_text}; first rise {process.get('first_rise', 'N/A')})"
+                f"RAM +{ram_rise:.2f}; first rise {process.get('first_rise', 'N/A')})"
             )
     process_context = "\n".join(process_lines) if process_lines else "No process snapshots available for these incidents."
 

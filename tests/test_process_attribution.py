@@ -1,9 +1,10 @@
 """Synthetic coverage for BlackBox process attribution."""
 
-import unittest
+import copy
 import os
 import sqlite3
 import tempfile
+import unittest
 
 from blackbox import recorder
 from blackbox.process_attribution import attribute_processes
@@ -51,7 +52,47 @@ class TestProcessAttribution(unittest.TestCase):
         result = attribute_processes(rows, 60, 70, baseline_seconds=60)
         self.assertEqual(result[0]["name"], "worker")
         self.assertGreater(result[0]["ram_rise"], 0)
-        self.assertFalse(result[0]["io_available"])
+
+    def test_unsupported_io_fields_do_not_affect_ranking_or_onset(self):
+        rows = [
+            snapshot(0, proc(1, 0, "alpha", 5, 10), proc(2, 0, "beta", 5, 10)),
+            snapshot(10, proc(1, 0, "alpha", 5, 10), proc(2, 0, "beta", 5, 10)),
+            snapshot(20, proc(1, 0, "alpha", 15, 10), proc(2, 0, "beta", 5, 10)),
+            snapshot(30, proc(1, 0, "alpha", 25, 10), proc(2, 0, "beta", 20, 10)),
+        ]
+        with_io = copy.deepcopy(rows)
+        for row in with_io:
+            beta = row["processes"][1]
+            beta.update(io=1_000_000 if row["timestamp"] >= 20 else 0,
+                        io_read=500_000, io_write_mb_s=500_000)
+
+        expected = attribute_processes(rows, 20, 30, baseline_seconds=20)
+        actual = attribute_processes(with_io, 20, 30, baseline_seconds=20)
+        self.assertEqual(actual, expected)
+        self.assertEqual([item["name"] for item in actual], ["alpha", "beta"])
+        self.assertEqual([item["first_rise"] for item in actual], [20, 30])
+        self.assertFalse(any(key.startswith("io_") for item in actual for key in item))
+
+    def test_prefixed_io_fields_do_not_affect_attribution(self):
+        rows = [
+            {"timestamp": timestamp, "cpu_1_pid": 42, "cpu_1_name": "worker",
+             "cpu_1_cpu_peak": cpu, "ram_1_pid": 42, "ram_1_name": "worker",
+             "ram_1_peak": ram}
+            for timestamp, cpu, ram in ((0, 5, 10), (10, 5, 10), (20, 15, 20))
+        ]
+        with_io = copy.deepcopy(rows)
+        for row in with_io:
+            row["cpu_1_io_rate"] = 1_000_000 if row["timestamp"] == 20 else 0
+            row["ram_1_disk_write"] = 999_999
+        self.assertEqual(
+            attribute_processes(with_io, 20, 20, baseline_seconds=20),
+            attribute_processes(rows, 20, 20, baseline_seconds=20),
+        )
+
+    def test_io_alone_cannot_produce_attribution(self):
+        rows = [snapshot(0, proc(1, 0, "worker", io=0)),
+                snapshot(10, proc(1, 0, "worker", io=1000))]
+        self.assertEqual(attribute_processes(rows, 10, 10), [])
 
     def test_children_group_under_parent_app(self):
         rows = [
@@ -122,6 +163,7 @@ class TestProcessAttribution(unittest.TestCase):
                     {
                         "timestamp": start + index,
                         "cpu_usage_percent": 95.0 if index >= 50 else 10.0,
+                        "disk_read": 95.0 if index >= 50 else 1.0,
                         "memory_percent": 40.0,
                         "total_processes": 1,
                     },
@@ -131,15 +173,19 @@ class TestProcessAttribution(unittest.TestCase):
                 for ts in range(start + 40, start + 50)
             ]
             process_rows.extend(
-                snapshot(ts, proc(9, 1, "steady", 50, 100), proc(20, 1, "culprit", 80, 100))
+                snapshot(ts, proc(9, 1, "steady", 50, 100),
+                         proc(20, 1, "culprit", 80, 100, io=999_999))
                 for ts in range(start + 50, start + 60)
             )
             result = replay(conn, crash_time=start + 59, process_rows=process_rows)
             event = next(item for item in result["events"] if item["type"] == "cpu_spike")
             self.assertEqual(event["top_processes"][0]["name"], "culprit")
+            self.assertTrue(any(item["type"] == "io_storm" for item in result["events"]))
             context = build_llm_context(conn, crash_time=start + 59, process_rows=process_rows)
             self.assertIn("Top Process Contributors", context)
             self.assertIn("culprit", context)
+            self.assertIn("Disk read high", context)
+            self.assertNotIn("I/O +", context)
             conn.close()
 
     def test_real_layer2_schema_reads_ram_peak_column(self):

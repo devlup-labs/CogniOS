@@ -4,9 +4,8 @@ Layer 2 intentionally stores only the top five CPU and RAM processes for each
 snapshot.  This module treats those rows as a sampled view of the process
 table: a process which is absent from the pre-incident samples can still be a
 new contributor, while a process which was already high gets little or no
-credit for the incident.  No process I/O counters are collected here.  If a
-future/other producer already puts I/O values in a row, they are used as an
-optional third signal.
+credit for the incident.  Layer 2 does not collect per-process I/O counters,
+so attribution uses only CPU and RAM.
 """
 
 from __future__ import annotations
@@ -29,11 +28,6 @@ _CPU_FIELDS = (
 _RAM_FIELDS = (
     "ram_peak", "ram_score", "memory_rss_mb", "rss_mb", "ram_mb",
     "memory", "ram", "memory_percent",
-)
-_IO_FIELDS = (
-    "io", "io_total", "io_rate", "io_mb_s", "io_read", "io_write",
-    "io_read_mb_s", "io_write_mb_s", "read_mb_s", "write_mb_s",
-    "disk_read", "disk_write",
 )
 
 
@@ -188,12 +182,6 @@ def _prefixed_processes(row: Mapping[str, Any]) -> list[dict[str, Any]]:
                     break
             if value is not None:
                 entry["cpu_peak" if prefix == "cpu" else "ram_peak"] = value
-            # Preserve optional I/O columns if a producer already supplies
-            # them.  This is deliberately passive: no collector is changed.
-            for field in _IO_FIELDS:
-                candidate = row.get(f"{prefix}_{index}_{field}")
-                if _number(candidate) is not None:
-                    entry[field] = candidate
             key = _entry_identity(entry)
             current = result.setdefault(key, entry)
             for field, candidate in entry.items():
@@ -230,11 +218,6 @@ def _merge_entries(entries: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]
                     current[field] = value
             elif field in _RAM_FIELDS:
                 if _metric(current, _RAM_FIELDS) is None and _number(value) is not None:
-                    current[field] = value
-            elif field in _IO_FIELDS:
-                # I/O can be split into read/write fields. Keep each field so
-                # the total remains available to the caller.
-                if _number(value) is not None:
                     current[field] = value
             elif field not in current or current[field] in (None, ""):
                 current[field] = value
@@ -275,10 +258,8 @@ def _group_snapshot(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "identity_by_pid": {},
                 "cpu": 0.0,
                 "ram": 0.0,
-                "io": 0.0,
                 "has_cpu": False,
                 "has_ram": False,
-                "has_io": False,
             },
         )
         process_pid = _pid(entry.get("pid"))
@@ -298,24 +279,6 @@ def _group_snapshot(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if ram is not None:
             group["ram"] += ram
             group["has_ram"] = True
-        io_parts = [_number(entry.get(field)) for field in _IO_FIELDS]
-        io_values = [value for value in io_parts if value is not None]
-        if io_values:
-            # If a single field already represents total I/O, using all fields
-            # would double count. Prefer explicit total/rate fields; otherwise
-            # sum read and write counters.
-            total = next(
-                (_number(entry.get(field)) for field in ("io", "io_total", "io_rate", "io_mb_s")
-                 if _number(entry.get(field)) is not None),
-                None,
-            )
-            if total is None:
-                total = sum(
-                    _number(entry.get(field)) or 0.0
-                    for field in ("io_read", "io_write", "io_read_mb_s", "io_write_mb_s", "read_mb_s", "write_mb_s", "disk_read", "disk_write")
-                )
-            group["io"] += max(0.0, total)
-            group["has_io"] = True
     return list(grouped.values())
 
 
@@ -346,7 +309,7 @@ def attribute_processes(
 
     ``rows`` are the ``layer2_proc`` snapshots.  The return value is stable
     for the same input: ties are resolved by score, earliest onset, app name,
-    and PID.  Each item includes CPU/RAM rises and optional I/O rise, making it
+    and PID.  Each item includes CPU/RAM rises, making it
     suitable for both the dashboard and the BlackBox LLM context.
     """
 
@@ -380,7 +343,7 @@ def attribute_processes(
                 current = result.setdefault(
                     key,
                     {
-                        "cpu": [], "ram": [], "io": [], "pids": set(), "ppids": set(),
+                        "cpu": [], "ram": [], "pids": set(), "ppids": set(),
                         "names": set(), "identity_by_pid": {},
                     },
                 )
@@ -388,8 +351,6 @@ def attribute_processes(
                     current["cpu"].append(float(item["cpu"]))
                 if item["has_ram"]:
                     current["ram"].append(float(item["ram"]))
-                if item["has_io"]:
-                    current["io"].append(float(item["io"]))
                 current["pids"].update(item["pids"])
                 current["ppids"].update(item["ppids"])
                 current["names"].update(item["names"])
@@ -400,12 +361,10 @@ def attribute_processes(
     incident_by_app = flatten(during)
     apps = sorted(incident_by_app)
 
-    # Dimensions with no values anywhere are unavailable. I/O consequently
-    # contributes nothing unless rows already contain an I/O metric.
+    # Dimensions with no values anywhere are unavailable.
     has_cpu = any(incident_by_app[app]["cpu"] or base_by_app.get(app, {}).get("cpu") for app in apps)
     has_ram = any(incident_by_app[app]["ram"] or base_by_app.get(app, {}).get("ram") for app in apps)
-    has_io = any(incident_by_app[app]["io"] or base_by_app.get(app, {}).get("io") for app in apps)
-    available = [name for name, enabled in (("cpu", has_cpu), ("ram", has_ram), ("io", has_io)) if enabled]
+    available = [name for name, enabled in (("cpu", has_cpu), ("ram", has_ram)) if enabled]
     if not available:
         return []
     dimension_weight = {name: 1.0 / len(available) for name in available}
@@ -427,7 +386,7 @@ def attribute_processes(
             if reused:
                 previous = {}
         metrics = {}
-        for name in ("cpu", "ram", "io"):
+        for name in ("cpu", "ram"):
             before = _median_or_zero(previous.get(name, []))
             peak = max(current.get(name, []) or [0.0])
             metrics[name] = {
@@ -493,7 +452,6 @@ def attribute_processes(
         data = item["data"]
         cpu = item["metrics"]["cpu"]
         ram = item["metrics"]["ram"]
-        io = item["metrics"].get("io", {"baseline": 0.0, "incident": 0.0, "rise": 0.0})
         pids = sorted(data["pids"])
         ppids = sorted(data["ppids"])
         representative_pid = pids[0] if pids else None
@@ -515,23 +473,12 @@ def attribute_processes(
             "ram_incident": round(ram["incident"], 4),
             "ram_rise": round(ram["rise"], 4),
             "ram_increase": round(ram["rise"], 4),
-            "io_baseline": round(io["baseline"], 4) if has_io else None,
-            "io_incident": round(io["incident"], 4) if has_io else None,
-            "io_rise": round(io["rise"], 4) if has_io else None,
-            "io_increase": round(io["rise"], 4) if has_io else None,
             "first_rise": item["onset"],
             "onset": item["onset"],
             "earliness": round(item["earliness"], 6),
             "score": item["score"],
-            "io_available": has_io,
         })
     return result
-
-
-def rank_processes(*args: Any, **kwargs: Any) -> list[dict[str, Any]]:
-    """Compatibility alias for callers that describe this as ranking."""
-
-    return attribute_processes(*args, **kwargs)
 
 
 def attribute_incident_processes(*args: Any, **kwargs: Any) -> list[dict[str, Any]]:
@@ -575,6 +522,5 @@ __all__ = [
     "DEFAULT_BASELINE_SECONDS",
     "attribute_processes",
     "attribute_incident_processes",
-    "rank_processes",
     "load_layer2_rows",
 ]
