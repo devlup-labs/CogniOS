@@ -1,0 +1,5 @@
+nr_free_pages 512000
+pgmajfault 42
+allocstall_dma 1
+allocstall_normal 4
+allocstall_movable 5
