@@ -562,7 +562,7 @@ def fetch_undiagnosed_alerts(conn):
         SELECT a.id, a.metadata, a.data
         FROM {ALERTS_TABLE_NAME} a
         LEFT JOIN {DIAGNOSES_TABLE_NAME} d ON d.alert_id = a.id
-        WHERE d.id IS NULL
+        WHERE d.id IS NULL AND a.skipped = 0
         ORDER BY a.id ASC
     """)
     return cursor.fetchall()
@@ -578,9 +578,13 @@ def process_alert(conn, alert_id, metadata_json, data_json):
         data_payload = json.loads(data_json)
         raw_row = data_payload["raw"]
         scaled_row = data_payload["scaled"]
+        if not all(isinstance(v, dict) for v in (metadata_row, raw_row, scaled_row)):
+            raise TypeError("alert metadata, raw, and scaled must be JSON objects")
         anomaly_score = data_payload.get("anomaly_score")
     except (json.JSONDecodeError, KeyError, TypeError) as e:
         print(f"[llm_layer] alert {alert_id}: malformed row, skipping ({e})")
+        conn.execute(f"UPDATE {ALERTS_TABLE_NAME} SET skipped = 1 WHERE id = ?", (alert_id,))
+        conn.commit()
         return
 
     process_table = build_process_table(metadata_row, raw_row)
