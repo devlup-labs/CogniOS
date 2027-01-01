@@ -36,6 +36,7 @@ from blackbox.heartbeat import (
     mark_graceful_shutdown,
 )
 from blackbox.replay import replay
+from blackbox.incidents import create_incidents_table, save_incident
 
 from focusos.rules.rule_engine import evaluate
 from focusos.state_manager import WorkloadStateManager, WorkloadState
@@ -108,6 +109,7 @@ def run_layer1_loop(stop_event):
     bb_conn = get_blackbox_conn()
     create_blackbox_table(bb_conn)
     create_heartbeat_table(bb_conn)
+    create_incidents_table(bb_conn)
 
     crash_info = full_crash_check(bb_conn)
     if crash_info["any_crash"]:
@@ -126,7 +128,9 @@ def run_layer1_loop(stop_event):
             f"CogniOS detected that the previous session may have stopped unexpectedly. "
             f"It was last heard from {duration} ago."
         )
-        result = replay(bb_conn)
+        # Save the window before this session writes and prunes anything.
+        save_incident(bb_conn, crash_info["last_beat"], signals)
+        result = replay(bb_conn, crash_time=crash_info["last_beat"])
         logger.warning("BlackBox pre-crash timeline:\n" + result['timeline_text'])
     else:
         logger.info(

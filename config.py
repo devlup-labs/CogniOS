@@ -82,6 +82,7 @@ BLACKBOX_CHAT_HISTORY_MAX_EXCHANGES = int(
 BLACKBOX_DB_PATH = os.path.join(BASE_DIR, "blackbox", "blackbox.db")
 BLACKBOX_WINDOW_SEC = 1800  # 30 minutes
 BLACKBOX_PRUNE_INTERVAL_SEC = 60 # Run database cleanup once every 60 seconds
+BLACKBOX_MAX_INCIDENTS = 10  # saved crash incidents to keep
 BLACKBOX_CRASH_GAP_SEC = 30   # SIGKILL-only fallback, not the primary check
 
 BLACKBOX_Z_THRESHOLD     = 2.8    # std deviations above normal for an incident

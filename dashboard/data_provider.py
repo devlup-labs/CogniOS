@@ -44,6 +44,7 @@ SIMULATION_STATE_PATH = os.path.join(BASE_DIR, "simulation_state.json")
 
 # Subsystem Imports with Safe Fallbacks
 from blackbox.recorder import get_blackbox_conn, get_window_rows
+from blackbox.incidents import list_incidents, open_incident
 try:
     from blackbox.replay import replay, build_llm_context
 except ImportError:
@@ -1276,12 +1277,33 @@ def get_blackbox_heartbeat_status():
     }
 
 
-def get_blackbox_incident_status(scrub_minutes=0):
+def get_blackbox_incidents():
+    """Saved crash incidents, newest first."""
+    if not os.path.exists(BLACKBOX_DB_PATH):
+        return []
+    conn = get_blackbox_conn()
+    try:
+        return list_incidents(conn)
+    finally:
+        conn.close()
+
+
+def _replay_source(scrub_minutes, incident_id=None):
+    """Connection and end time to replay: the live buffer, or a saved incident."""
+    conn, anchor = get_blackbox_conn(), time.time()
+    if incident_id is not None:
+        live = conn
+        try:
+            conn, anchor = open_incident(live, incident_id)
+        finally:
+            live.close()
+    return conn, anchor + scrub_minutes * 60
+
+
+def get_blackbox_incident_status(scrub_minutes=0, incident_id=None):
     """Calculates dynamic baseline metrics and active incident counts for BlackBox."""
     try:
-        conn = get_blackbox_conn()
-        now = time.time()
-        end_time = now + (scrub_minutes * 60)
+        conn, end_time = _replay_source(scrub_minutes, incident_id)
         rep = replay(conn, crash_time=end_time, window_minutes=30)
         conn.close()
         
@@ -1309,16 +1331,18 @@ def get_blackbox_incident_status(scrub_minutes=0):
         }
 
 
-def get_blackbox_zscore_series(scrub_minutes=0):
+def get_blackbox_zscore_series(scrub_minutes=0, incident_id=None):
     """Calculates Z-score statistical deviations for CPU & Memory from real SQLite telemetry."""
     try:
         target_db = BLACKBOX_DB_PATH if os.path.exists(BLACKBOX_DB_PATH) else DB_PATH
         if os.path.exists(target_db):
             table_name = "blackbox_telemetry" if os.path.exists(BLACKBOX_DB_PATH) else "layer1_sys"
-            conn = sqlite3.connect(target_db, timeout=2.0)
-
-            now = time.time()
-            end_time = now + (scrub_minutes * 60)
+            if incident_id is None:
+                conn = sqlite3.connect(target_db, timeout=2.0)
+                end_time = time.time() + (scrub_minutes * 60)
+            else:
+                conn, end_time = _replay_source(scrub_minutes, incident_id)
+                table_name = "blackbox_telemetry"
 
             # Compute dynamic baseline across the full 30-minute rolling buffer
             base_df = pd.read_sql(
@@ -1393,14 +1417,12 @@ def get_blackbox_zscore_series(scrub_minutes=0):
     }
 
 
-def get_forensic_event_chain(scrub_minutes=0):
+def get_forensic_event_chain(scrub_minutes=0, incident_id=None):
     """Generates real forensic event chain using BlackBox replay causal detection."""
     events = []
     try:
         if os.path.exists(BLACKBOX_DB_PATH):
-            conn = get_blackbox_conn()
-            now = time.time()
-            end_time = now + (scrub_minutes * 60)
+            conn, end_time = _replay_source(scrub_minutes, incident_id)
             rep = replay(conn, crash_time=end_time, window_minutes=30)
             conn.close()
             
@@ -1512,14 +1534,12 @@ def get_groq_api_key():
     return ""
 
 
-def get_ai_post_mortem(user_query=None, scrub_minutes=0, history=None):
+def get_ai_post_mortem(user_query=None, scrub_minutes=0, history=None, incident_id=None):
     """Generates real-time AI post-mortem report using Groq / LLM query engine,
     falling back to local deterministic analysis if API key is not configured."""
     conn = None
     try:
-        conn = get_blackbox_conn()
-        now = time.time()
-        target_time = now + (scrub_minutes * 60)
+        conn, target_time = _replay_source(scrub_minutes, incident_id)
         context = build_llm_context(conn, crash_time=target_time)
         rep = replay(conn, crash_time=target_time, window_minutes=30)
         

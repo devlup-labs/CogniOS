@@ -153,4 +153,5 @@ def full_crash_check(conn: sqlite3.Connection) -> dict:
         "heartbeat_gap":   gap,
         "systemd_crash":   sys_crashed,
         "any_crash":       hb_crashed or sys_crashed,
+        "last_beat":       row[0] if row is not None else None,
     }

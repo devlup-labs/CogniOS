@@ -15,6 +15,13 @@ except ImportError:
     HAS_PLOTLY = False
 
 
+def _on_source_change():
+    # The scrub position, AI summary and chat belong to the previous timeline.
+    st.session_state["bb_scrub_val"] = 0
+    st.session_state["ai_postmortem"] = ""
+    st.session_state["bb_chat_history"] = []
+
+
 def _on_scrub_preset(offset_minutes: int):
     st.session_state["bb_scrub_val"] = offset_minutes
 
@@ -222,12 +229,31 @@ def render():
 
     scrub_val = st.session_state["bb_scrub_val"]
 
+    incidents = {i["id"]: i for i in dp.get_blackbox_incidents()}
+    if st.session_state.get("bb_incident") not in (None, *incidents):
+        st.session_state["bb_incident"] = None  # dropped by the keep-last-N limit
+
+    def _label(incident_id):
+        if incident_id is None:
+            return "Live buffer"
+        incident = incidents[incident_id]
+        when = time.strftime("%d %b %Y %H:%M:%S", time.localtime(incident["crash_time"]))
+        return f"Incident #{incident_id}: {when} ({incident['signals']})"
+
+    incident_id = st.selectbox(
+        "Timeline source",
+        [None, *incidents],
+        format_func=_label,
+        key="bb_incident",
+        on_change=_on_source_change,
+    )
+
     # Fetch fresh subsystem data
     hb = dp.get_blackbox_heartbeat_status()
     buffer_stat = dp.get_blackbox_buffer_status()
-    z_data = dp.get_blackbox_zscore_series(scrub_val)
-    event_chain = dp.get_forensic_event_chain(scrub_val)
-    incident_stat = dp.get_blackbox_incident_status(scrub_val)
+    z_data = dp.get_blackbox_zscore_series(scrub_val, incident_id)
+    event_chain = dp.get_forensic_event_chain(scrub_val, incident_id)
+    incident_stat = dp.get_blackbox_incident_status(scrub_val, incident_id)
 
     # Status indicators
     is_crash = hb.get('is_crash', False)
@@ -536,7 +562,8 @@ def render():
             if not st.session_state["ai_postmortem"]:
                 with st.spinner("Analyzing telemetry..."):
                     st.session_state["ai_postmortem"] = dp.get_ai_post_mortem(
-                        scrub_minutes=scrub_val
+                        scrub_minutes=scrub_val,
+                        incident_id=incident_id
                     )
 
             # Display current AI response
@@ -560,7 +587,8 @@ def render():
                         response = dp.get_ai_post_mortem(
                             query_text,
                             scrub_minutes=scrub_val,
-                            history=st.session_state["bb_chat_history"]
+                            history=st.session_state["bb_chat_history"],
+                            incident_id=incident_id
                         )
                         st.session_state["ai_postmortem"] = response
                     except Exception as exc:
