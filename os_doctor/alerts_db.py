@@ -75,9 +75,18 @@ def init_alerts_db(conn=None):
             id        INTEGER PRIMARY KEY AUTOINCREMENT,
             timestamp REAL NOT NULL,
             metadata  TEXT NOT NULL,
-            data      TEXT NOT NULL
+            data      TEXT NOT NULL,
+            skipped   INTEGER NOT NULL DEFAULT 0
         )
     ''')
+    cursor = conn.cursor()
+    cursor.execute(f"PRAGMA table_info({ALERTS_TABLE_NAME})")
+    cols = {row[1] for row in cursor.fetchall()}
+    if "skipped" not in cols:
+        try:
+            conn.execute(f"ALTER TABLE {ALERTS_TABLE_NAME} ADD COLUMN skipped INTEGER NOT NULL DEFAULT 0")
+        except sqlite3.OperationalError:
+            pass
     conn.commit()
 
 def write_to_alerts_table(data, metadata, db_path=None):

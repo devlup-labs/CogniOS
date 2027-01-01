@@ -280,6 +280,7 @@ Upon anomaly detection, packages both raw (human-readable) and scaled metric pay
 - Computes the issue label, severity and confidence with fixed rules, so they are consistent every time.
 - Asks an LLM for a one-sentence cause and one suggested action: Groq (`GROQ_API_KEY`, `GROQ_MODEL`), then Gemini (`GEMINI_API_KEY`). If neither answers, `build_rule_based_explanation()` writes the cause from the measured values only.
 - Caches explanations for 5 minutes per (process, score) so repeated alerts don't re-call the API, and sends a desktop notification for High/Critical diagnoses (rate-limited).
+- Marks malformed alert rows (`skipped = 1` in `alerts`) so they are not re-fetched on every poll cycle.
 
 ### Sustained resource alerts
 
