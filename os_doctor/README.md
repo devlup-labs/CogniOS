@@ -98,6 +98,24 @@ machine-specific, so retraining on your own hardware also gives better results.
 Training warns if fewer than 256 rows were collected, or if a feature never
 changed (the model cannot detect anomalies in a constant feature).
 
+### Upgrading scikit-learn
+
+Each entry in `models/manifest.json` records the scikit-learn version that trained
+a workload's model and scaler. If a pair fails to load, check the OS Doctor
+dashboard or daemon log for the filename, versions and retraining command.
+Other loaded workloads remain available.
+
+1. Install the target scikit-learn version in a separate environment. Keep the
+   project pins unchanged until you have verified the new files.
+2. Collect training data as described above if needed. Run
+   `python -m os_doctor.i_forest_train --workload coding` from the repository
+   root, repeating for browsing, gaming and any other baseline you ship.
+3. Check each version in the manifest. Run `PYTHONPATH=. python -m unittest discover tests`
+   on Linux, restart the daemon and check the dashboard for load failures.
+4. Once every pair works, update the pins in `requirements.txt` and
+   `pyproject.toml`, refresh `uv.lock` with `uv lock`, and align the CI install
+   command. Commit the verified pairs and manifest with the dependency changes.
+
 ## 6. Accuracy Benchmark with Controlled Faults
 
 `os_doctor/benchmark.py` measures how many injected problems OS Doctor catches

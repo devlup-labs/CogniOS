@@ -6,6 +6,7 @@ import os
 import joblib
 
 from config import OS_DOCTOR_DB_PATH, OS_DOCTOR_MODELS_DIR, WORKLOADS
+from os_doctor.model_versions import record_version
 from os_doctor.featuring import ML_FEATURES, fit_and_save_scaler
 
 
@@ -75,6 +76,7 @@ def train_isolation_forest_model(workload_id):
 
     os.makedirs(os.path.dirname(model_path), exist_ok=True)
     joblib.dump(model, model_path)
+    record_version(model_path, name)
     print(f"[{name}] Model saved to {model_path}. Scaler saved to {scaler_path}.")
 
 

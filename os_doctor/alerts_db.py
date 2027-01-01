@@ -1,4 +1,6 @@
 "This file contains the code related to appending to 'Alerts' Database, if Anomaly is detected"
+from contextlib import closing
+import os
 import sqlite3
 import json 
 import time
@@ -35,6 +37,29 @@ def create_connection(db_path=ALERTS_DB_PATH):
     conn = sqlite3.connect(db_path, check_same_thread=False)
     _harden_connection(conn)
     return conn
+
+def save_model_status(loaded, failures):
+    """Replace the previous startup result, including after a successful retrain."""
+    with closing(sqlite3.connect(ALERTS_DB_PATH)) as conn, conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS model_status (
+                id INTEGER PRIMARY KEY, loaded INTEGER NOT NULL, errors TEXT NOT NULL
+            )
+        """)
+        conn.execute("INSERT OR REPLACE INTO model_status VALUES (1, ?, ?)",
+                     (loaded, "\n\n".join(failures)))
+
+
+def read_model_status(db_path):
+    """Older daemons and fresh installs may have no startup status yet."""
+    if not os.path.isfile(db_path):
+        return None
+    try:
+        with closing(sqlite3.connect(db_path, timeout=0.5)) as conn:
+            return conn.execute("SELECT loaded, errors FROM model_status WHERE id = 1").fetchone()
+    except sqlite3.OperationalError:
+        return None
+
 
 def init_alerts_db(conn=None):
     """
