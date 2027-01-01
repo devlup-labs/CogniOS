@@ -98,6 +98,24 @@ machine-specific, so retraining on your own hardware also gives better results.
 Training warns if fewer than 256 rows were collected, or if a feature never
 changed (the model cannot detect anomalies in a constant feature).
 
+### Upgrading scikit-learn
+
+Each entry in `models/manifest.json` records the scikit-learn version that trained
+a workload's model and scaler. If a pair fails to load, check the OS Doctor
+dashboard or daemon log for the filename, versions and retraining command.
+Other loaded workloads remain available.
+
+1. Install the target scikit-learn version in a separate environment. Keep the
+   project pins unchanged until you have verified the new files.
+2. Collect training data as described above if needed. Run
+   `python -m os_doctor.i_forest_train --workload coding` from the repository
+   root, repeating for browsing, gaming and any other baseline you ship.
+3. Check each version in the manifest. Run `PYTHONPATH=. python -m unittest discover tests`
+   on Linux, restart the daemon and check the dashboard for load failures.
+4. Once every pair works, update the pins in `requirements.txt` and
+   `pyproject.toml`, refresh `uv.lock` with `uv lock`, and align the CI install
+   command. Commit the verified pairs and manifest with the dependency changes.
+
 ## 6. Accuracy Benchmark with Controlled Faults
 
 `os_doctor/benchmark.py` measures how many injected problems OS Doctor catches
@@ -177,14 +195,15 @@ This module bridges transactional database storage and in-memory multi-dimension
 - **Description:** Queries the SQLite database safely in WAL mode to extract the latest rolling historical sliding window of system telemetry rows.
 - **Input:**
   - `DB_PATH` (str): Absolute path to the centralized SQLite database.
-  - `window_size` (int): Number of historical rows to fetch (default: 120 samples / 2 minutes).
+  - `window_size` (int): Number of historical rows to fetch (default: 150).
+- **Time gaps:** Only rows after the last pause longer than `OS_DOCTOR_MAX_GAP_SEC` (10 s) and from the last `OS_DOCTOR_WINDOW_SEC` (150 s) are used. After a suspend, reboot or daemon restart, inference is skipped until there are `OS_DOCTOR_WARMUP_SEC` (120 s) of new telemetry. The values are in `config.py`.
 - **Output:** `sys_vec` (pd.DataFrame): Single-row vector containing rolling averages, gradients, and scaled system telemetry metrics.
 
 ---
 
 ### 2. `extract_and_engineer_processes`
 
-- **Description:** Queries process telemetry to extract historical sliding windows of top process CPU and RAM metrics.
+- **Description:** Queries process telemetry to extract historical sliding windows of top process CPU and RAM metrics. The top-5 slots can hold a different process on every tick, so there are no gradients per slot.
 - **Input:**
   - `DB_PATH` (str): Absolute path to centralized SQLite database.
   - `window_size` (int): Number of historical process samples to fetch (default: 24 samples).

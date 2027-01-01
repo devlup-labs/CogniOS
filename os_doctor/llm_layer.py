@@ -104,11 +104,9 @@ def build_process_table(metadata_row: dict, raw_row: dict) -> list:
         if prefix == "cpu":
             fields["metric_label"] = "CPU peak %"
             fields["metric_value"] = raw_row.get(f"cpu_{idx}_cpu_peak")
-            fields["metric_gradient"] = raw_row.get(f"cpu_{idx}_cpu_peak_gradient")
         elif prefix == "ram":
             fields["metric_label"] = "RAM peak (MB)"
             fields["metric_value"] = raw_row.get(f"ram_{idx}_peak")
-            fields["metric_gradient"] = raw_row.get(f"ram_{idx}_peak_gradient")
             fields["open_fds"] = raw_row.get(f"ram_{idx}_open_fds")
 
     return list(slots.values())
