@@ -152,7 +152,7 @@ Combines both checks:
 ### `replay.py`
 
 ```python
-def replay(conn, crash_time: float = None, window_minutes: int = 30) -> dict
+def replay(conn, crash_time: float = None, window_minutes: int = 30, **process_options) -> dict
 ```
 Fetches the window, detects events, deduplicates them into a chain, and
 returns:
@@ -163,6 +163,28 @@ returns:
     'timeline_text': str, 'trend_summary': str,
 }
 ```
+
+Each event also contains `top_processes`, up to three deterministic process/app
+contributors ranked by incident CPU/RAM rise versus the preceding five-minute
+baseline. Replay reads up to five minutes of Layer 2 data before the replay
+window so incidents near its start can use their preceding baseline; event
+detection still uses only the replay window. When providing `process_rows`
+directly, include those earlier rows if available. The baseline is the median
+of the available pre-incident samples for each app and metric. If an app or
+metric has no baseline samples, its baseline is treated as zero; missing or
+pruned samples can therefore make a steady process appear to have risen. Child
+processes are grouped under an observed parent app. Attribution requires a
+`layer2_proc` row timestamped during the incident, including its endpoints;
+brief incidents with no such row have no reported contributors. Rows after the
+incident do not contribute to its ranking.
+Layer 2 records peaks from a roughly five-second sampling cycle with a single
+write timestamp, not the time of each peak, so a row timestamped during an
+incident can include values sampled before it. It also stores only the top five
+CPU and RAM processes. Attribution is an indication, not proof of causation.
+Per-process I/O ranking is unavailable because `layer2_proc` does not collect
+per-process I/O counters. System-wide Disk I/O storm detection remains available.
+`replay()` can receive synthetic `process_rows` for tests, or read `layer2_proc`
+from `process_db_path` (the normal telemetry database by default).
 
 ```python
 def build_llm_context(conn, crash_time=None, heartbeat_gap=None, systemd_crash=None) -> str
