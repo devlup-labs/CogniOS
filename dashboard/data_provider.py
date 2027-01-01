@@ -1487,9 +1487,13 @@ def format_ai_response_to_html(md_text: str) -> str:
     return "".join(formatted_chunks)
 
 
-def get_ai_post_mortem(user_query=None, scrub_minutes=0, history=None):
+def get_ai_post_mortem(user_query=None, scrub_minutes=0, history=None, return_source=False):
     """Generates real-time AI post-mortem report using Groq / LLM query engine,
-    falling back to local deterministic analysis if API key is not configured."""
+    falling back to local deterministic analysis if API key is not configured.
+
+    When return_source is True, returns (text, is_groq) so callers can tell
+    live Groq output apart from local fallback text.
+    """
     conn = None
     try:
         conn = get_blackbox_conn()
@@ -1536,7 +1540,7 @@ def get_ai_post_mortem(user_query=None, scrub_minutes=0, history=None):
                     api_key=groq_key
                 )
             if ai_resp:
-                return ai_resp
+                return (ai_resp, True) if return_source else ai_resp
 
         # Deterministic local report from replay engine
         trend_str = rep.get('trend_summary', 'N/A')
@@ -1557,7 +1561,7 @@ def get_ai_post_mortem(user_query=None, scrub_minutes=0, history=None):
         
         obs_block = f"{trend_bullets}\n- **Telemetry Window**: {rep.get('total_rows', 0)} data samples evaluated\n- **Anomaly Threshold**: Dynamic Z-score active (σ > {config.BLACKBOX_Z_THRESHOLD})"
         
-        return f"""### Executive Summary
+        fallback = f"""### Executive Summary
 {summary}
 
 ### Key Observations
@@ -1566,9 +1570,10 @@ def get_ai_post_mortem(user_query=None, scrub_minutes=0, history=None):
 ### Diagnostic Recommendation
 - Real-time telemetry operating against dynamic statistical baselines.
 - Configure `GROQ_API_KEY` in `.env` to enable live LLM reasoning (Model: `{groq_model}`)."""
+        return (fallback, False) if return_source else fallback
     except Exception:
         metrics = get_live_system_metrics()
-        return f"""### Executive Summary
+        fallback = f"""### Executive Summary
 System operating normally with active real-time telemetry streaming.
 
 ### Key Observations
@@ -1579,6 +1584,7 @@ System operating normally with active real-time telemetry streaming.
 ### Recommendations
 - **BlackBox Active**: 30-minute rolling buffer and crash sentinel operational.
 - **Alert Thresholds**: Monitoring memory spikes above 85%."""
+        return (fallback, False) if return_source else fallback
     finally:
         if conn is not None:
             try:

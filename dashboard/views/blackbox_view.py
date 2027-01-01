@@ -539,11 +539,14 @@ def render():
             # Generate initial AI postmortem
             if not st.session_state["ai_postmortem"]:
                 with st.spinner("Analyzing telemetry..."):
-                    initial_summary = dp.get_ai_post_mortem(
-                        scrub_minutes=scrub_val
+                    initial_summary, from_groq = dp.get_ai_post_mortem(
+                        scrub_minutes=scrub_val,
+                        return_source=True,
                     )
                     st.session_state["ai_postmortem"] = initial_summary
-                    st.session_state["ai_initial_postmortem"] = initial_summary
+                    st.session_state["ai_initial_postmortem"] = (
+                        initial_summary if from_groq else ""
+                    )
 
             # Display current AI response
             formatted_html = dp.format_ai_response_to_html(
