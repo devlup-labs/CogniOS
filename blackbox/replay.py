@@ -5,6 +5,7 @@ from datetime import datetime
 import config
 from blackbox.recorder import get_window_rows
 from blackbox.process_attribution import (
+    DEFAULT_BASELINE_SECONDS,
     attribute_incident_processes,
     load_layer2_rows,
 )
@@ -193,15 +194,21 @@ def _layer2_rows_for_replay(
 
     if process_rows is not None:
         return list(process_rows)
+    # Events at the beginning of the replay still need their full preceding
+    # baseline. Attribution itself limits each event's incident and baseline
+    # timestamps independently.
+    baseline_start = start_time - DEFAULT_BASELINE_SECONDS
     if process_conn is not None:
-        return load_layer2_rows(process_conn, start_time, crash_time)
+        return load_layer2_rows(process_conn, baseline_start, crash_time)
     # A unified SQLite fixture is convenient for tests and deployments that
-    # put both tables in one file.
-    same_db = load_layer2_rows(conn, start_time, crash_time)
-    if same_db:
+    # put both tables in one file. Preserve its existing priority only when it
+    # has rows in the replay window; baseline-only rows must not hide the
+    # separate process database.
+    same_db = load_layer2_rows(conn, baseline_start, crash_time)
+    if any(row["timestamp"] >= start_time for row in same_db):
         return same_db
     path = process_db_path or getattr(config, "DB_PATH", None)
-    return load_layer2_rows(path, start_time, crash_time) if path else []
+    return load_layer2_rows(path, baseline_start, crash_time) if path else []
 
 
 def replay(
@@ -274,7 +281,7 @@ def build_llm_context(conn, crash_time: float = None,
                 f"(score {process.get('score', 0.0):.3f}; CPU +{cpu_rise:.2f}, "
                 f"RAM +{ram_rise:.2f}; first rise {process.get('first_rise', 'N/A')})"
             )
-    process_context = "\n".join(process_lines) if process_lines else "No process snapshots available for these incidents."
+    process_context = "\n".join(process_lines) if process_lines else "No process contributors identified for these incidents."
 
     context = f"""=== CogniOS BlackBox Crash Report ===
 

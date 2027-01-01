@@ -166,9 +166,17 @@ returns:
 
 Each event also contains `top_processes`, up to three deterministic process/app
 contributors ranked by incident CPU/RAM rise versus the preceding five-minute
-baseline. Child processes are grouped under an observed parent app. Attribution
-requires a `layer2_proc` row timestamped during the incident, including its
-endpoints; brief incidents with no such row have no reported contributors.
+baseline. Replay reads up to five minutes of Layer 2 data before the replay
+window so incidents near its start can use their preceding baseline; event
+detection still uses only the replay window. When providing `process_rows`
+directly, include those earlier rows if available. The baseline is the median
+of the available pre-incident samples for each app and metric. If an app or
+metric has no baseline samples, its baseline is treated as zero; missing or
+pruned samples can therefore make a steady process appear to have risen. Child
+processes are grouped under an observed parent app. Attribution requires a
+`layer2_proc` row timestamped during the incident, including its endpoints;
+brief incidents with no such row have no reported contributors. Rows after the
+incident do not contribute to its ranking.
 Layer 2 records peaks from a roughly five-second sampling cycle with a single
 write timestamp, not the time of each peak, so a row timestamped during an
 incident can include values sampled before it. It also stores only the top five

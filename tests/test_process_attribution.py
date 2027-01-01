@@ -1,6 +1,7 @@
 """Synthetic coverage for BlackBox process attribution."""
 
 import copy
+from contextlib import ExitStack, closing, contextmanager
 import os
 import sqlite3
 import tempfile
@@ -279,6 +280,127 @@ class TestProcessAttribution(unittest.TestCase):
         self.assertEqual(result[0]["name"], "culprit")
         self.assertEqual(result[0]["ram_baseline"], 10.0)
         self.assertEqual(result[0]["ram_rise"], 90.0)
+
+
+class TestReplayBaselineWindow(unittest.TestCase):
+    """Exercise the real Layer 2 schema through every replay input path."""
+
+    start = 1_700_000_000
+
+    @staticmethod
+    def _insert_process_rows(conn, samples):
+        init_layer2_db(conn)
+        conn.executemany(
+            "INSERT INTO layer2_proc (timestamp, cpu_1_pid, cpu_1_ppid, "
+            "cpu_1_name, cpu_1_cpu_peak) VALUES (?, 9, 1, ?, ?)",
+            samples,
+        )
+        conn.commit()
+
+    @contextmanager
+    def _fixture(self, source, samples):
+        with tempfile.TemporaryDirectory() as temp_dir, ExitStack() as stack:
+            conn = stack.enter_context(closing(sqlite3.connect(":memory:")))
+            recorder.create_blackbox_table(conn)
+            conn.executemany(
+                "INSERT INTO blackbox_telemetry "
+                "(timestamp, cpu_usage_percent, memory_percent, total_processes) "
+                "VALUES (?, ?, ?, ?)",
+                [(self.start + i, 95.0 if 1 <= i <= 5 else 10.0, 40.0, 1)
+                 for i in range(60)],
+            )
+            options = {"crash_time": self.start + 59, "window_minutes": 1}
+            if source == "rows":
+                options["process_rows"] = [
+                    snapshot(timestamp, proc(9, 1, name, cpu))
+                    for timestamp, name, cpu in samples
+                ]
+            else:
+                if source == "same_db":
+                    process_conn = conn
+                elif source == "process_conn":
+                    process_conn = stack.enter_context(closing(sqlite3.connect(":memory:")))
+                    options["process_conn"] = process_conn
+                else:
+                    process_path = os.path.join(temp_dir, "process.db")
+                    process_conn = stack.enter_context(closing(sqlite3.connect(process_path)))
+                    options["process_db_path"] = process_path
+                self._insert_process_rows(process_conn, samples)
+            yield conn, options
+
+    def _cpu_event(self, conn, options):
+        result = replay(conn, **options)
+        self.assertEqual(result["window_start"], self.start - 1)
+        event = next(item for item in result["events"] if item["type"] == "cpu_spike")
+        self.assertEqual((event["timestamp"], event["end_timestamp"]),
+                         (self.start + 1, self.start + 5))
+        return event
+
+    def test_pre_window_baseline_prevents_false_replay_and_llm_attribution(self):
+        samples = [(self.start - 5, "steady", 80), (self.start + 2, "steady", 80)]
+        for source in ("same_db", "process_conn", "process_db_path", "rows"):
+            with self.subTest(source=source), self._fixture(source, samples) as (conn, options):
+                self.assertEqual(self._cpu_event(conn, options)["top_processes"], [])
+                context = build_llm_context(conn, **options)
+                self.assertNotIn("steady", context)
+                self.assertIn("No process contributors identified", context)
+
+    def test_replay_uses_bounded_baseline_and_ignores_later_peaks(self):
+        samples = [
+            (self.start - 300, "worker", 500),  # Outside the five-minute baseline.
+            (self.start - 299, "worker", 5),    # Exactly five minutes before the incident.
+            (self.start + 2, "worker", 40),
+            (self.start + 8, "worker", 900),    # After the incident, within replay.
+            (self.start + 60, "worker", 1000),  # After the replay window.
+        ]
+        for source in ("same_db", "process_conn", "process_db_path", "rows"):
+            with self.subTest(source=source), self._fixture(source, samples) as (conn, options):
+                top = self._cpu_event(conn, options)["top_processes"]
+                self.assertEqual(len(top), 1)
+                self.assertEqual(top[0]["name"], "worker")
+                self.assertEqual(top[0]["cpu_baseline"], 5)
+                self.assertEqual(top[0]["cpu_incident"], 40)
+                self.assertEqual(top[0]["cpu_rise"], 35)
+                self.assertEqual(top[0]["first_rise"], self.start + 2)
+                context = build_llm_context(conn, **options)
+                self.assertIn("worker", context)
+                self.assertIn("CPU +35.00", context)
+
+    def test_baseline_and_future_only_rows_do_not_attribute_an_incident(self):
+        samples = [(self.start - 5, "innocent", 5), (self.start + 8, "innocent", 80)]
+        for source in ("same_db", "process_conn", "process_db_path", "rows"):
+            with self.subTest(source=source), self._fixture(source, samples) as (conn, options):
+                self.assertEqual(self._cpu_event(conn, options)["top_processes"], [])
+                self.assertNotIn("innocent", build_llm_context(conn, **options))
+
+    def test_pre_window_only_same_db_does_not_override_process_database(self):
+        samples = [(self.start - 5, "worker", 5), (self.start + 2, "worker", 40)]
+        with self._fixture("process_db_path", samples) as (conn, options):
+            self._insert_process_rows(conn, [(self.start - 5, "steady", 80)])
+            top = self._cpu_event(conn, options)["top_processes"]
+            self.assertEqual(len(top), 1)
+            self.assertEqual((top[0]["name"], top[0]["cpu_baseline"], top[0]["cpu_rise"]),
+                             ("worker", 5, 35))
+
+    def test_same_db_with_replay_rows_keeps_priority_over_process_database(self):
+        samples = [(self.start - 5, "external", 5), (self.start + 2, "external", 40)]
+        with self._fixture("process_db_path", samples) as (conn, options):
+            self._insert_process_rows(conn, [
+                (self.start - 5, "local", 10), (self.start + 2, "local", 30),
+            ])
+            top = self._cpu_event(conn, options)["top_processes"]
+            self.assertEqual(len(top), 1)
+            self.assertEqual((top[0]["name"], top[0]["cpu_baseline"], top[0]["cpu_rise"]),
+                             ("local", 10, 20))
+
+    def test_missing_baseline_still_allows_a_new_in_window_process(self):
+        samples = [(self.start + 2, "worker", 40)]
+        for source in ("same_db", "process_conn", "process_db_path", "rows"):
+            with self.subTest(source=source), self._fixture(source, samples) as (conn, options):
+                top = self._cpu_event(conn, options)["top_processes"]
+                self.assertEqual(len(top), 1)
+                self.assertEqual((top[0]["name"], top[0]["cpu_baseline"], top[0]["cpu_rise"]),
+                                 ("worker", 0, 40))
 
 
 if __name__ == "__main__":

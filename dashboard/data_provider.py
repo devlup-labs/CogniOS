@@ -1606,7 +1606,7 @@ def get_ai_post_mortem(user_query=None, scrub_minutes=0, history=None):
         process_line = (
             f"\n- **Top process contributors**: {process_observation}"
             if process_observation else
-            "\n- **Top process contributors**: unavailable (no layer2_proc snapshots for the incident)"
+            "\n- **Top process contributors**: none identified"
         )
         obs_block = (
             f"{trend_bullets}\n- **Telemetry Window**: {rep.get('total_rows', 0)} data samples evaluated"
