@@ -2,7 +2,9 @@ import os
 import json
 import time
 import math
+import re
 import sqlite3
+from decimal import Decimal, InvalidOperation, ROUND_HALF_EVEN, ROUND_HALF_UP, localcontext
 from typing import Any, Dict, Optional
 
 try:
@@ -245,7 +247,60 @@ def _metric_snapshot(top_process, top_metrics):
     return values
 
 
-def _can_reuse(fields, previous, current, same_prompt):
+def _display_values(process, metrics):
+    """Keep the numeric inputs as shown to the model, keyed independently of rank."""
+    values = {}
+    for name, raw, scaled in metrics:
+        values["raw", name] = f"{raw:.2f}"
+        values["score", name] = f"{scaled:+.2f}"
+    if process:
+        values["peak"] = f"{float(process['metric_value']):.2f}"
+        for key in ("pid", "ppid"):
+            if process.get(key) is not None:
+                values[key] = str(process[key])
+    return values
+
+
+def _quotes_match(fields, previous, current):
+    """A quoted number must still match at the precision used in the answer."""
+    text = f"{fields.get('cause')} {fields.get('suggested_action')}"
+    with localcontext() as ctx:
+        number_pattern = r"[+-]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)"
+        units = r"(?:[KMGT]?i?B(?:/s|ps)?|bytes?|ms|s|[KMGT]?Hz)"
+        pattern = rf"(?<![\w.])({number_pattern})(?:(%)(?!\w)|(?={units}(?!\w))|(?!\w))(?!\.\d)"
+        for number, percent in re.findall(pattern, text, flags=re.IGNORECASE):
+            quoted = Decimal(number.replace(",", ""))
+            digits = min(len(number.partition(".")[2]), 2)
+
+            def matches(value, require_all=False):
+                # Models can use either conventional or half-even rounding.
+                results = []
+                for rounding in (ROUND_HALF_UP, ROUND_HALF_EVEN):
+                    ctx.rounding = rounding
+                    results.append(Decimal(format(Decimal(value), f".{digits}f")) == quoted)
+                return all(results) if require_all else any(results)
+
+            # Ambiguous quotes must still agree with every matching input.
+            for key, old in previous.items():
+                if key in ("pid", "ppid"):
+                    try:
+                        if not percent and Decimal(old) == quoted and current.get(key) != old:
+                            return False
+                    except InvalidOperation:
+                        if current.get(key) != old:
+                            return False
+                elif old != current.get(key) and not (percent and key[0] == "score"):
+                    value = Decimal(old)
+                    if not value.is_finite():
+                        return False
+                    if not matches(value):
+                        continue
+                    if key not in current or not matches(current[key], require_all=True):
+                        return False
+    return True
+
+
+def _metrics_close(previous, current):
     """Allow one percentage point or 5% of the original magnitude (zero stays zero)."""
     if previous.keys() != current.keys():
         return False
@@ -257,14 +312,14 @@ def _can_reuse(fields, previous, current, same_prompt):
             return False
         if not (math.isfinite(old) and math.isfinite(new)):
             return False
-        tolerance = 1.0 if "percent" in name.lower() or "%" in name else abs(old) * 0.05
+        name = name.lower()
+        percentage = ("percent" in name or "%" in name or "_psi_" in name
+                      or name == "cpu_iowait_time")
+        tolerance = 1.0 if percentage else abs(old) * 0.05
         if abs(new - old) > tolerance:
             return False
 
-    # Free text can quote any prompt value, including scaled scores or a PID.
-    # Only reuse numeric prose when all displayed inputs still match.
-    text = f"{fields.get('cause')} {fields.get('suggested_action')}"
-    return same_prompt or not any(char.isdigit() for char in text)
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -596,8 +651,7 @@ def process_alert(conn, alert_id, metadata_json, data_json):
 
     key = (top_process.get("name") if top_process else None, issue)
     metrics = _metric_snapshot(top_process, top_metrics)
-    # Canonical order avoids invalidating a hit solely because ranks swapped.
-    snapshot = build_prompt(top_process, sorted(top_metrics))
+    snapshot = _display_values(top_process, top_metrics)
     now = time.time()
     for expired_key, cached in list(_recent_calls.items()):
         if now - cached[0] >= COOLDOWN_SECONDS:
@@ -607,7 +661,8 @@ def process_alert(conn, alert_id, metadata_json, data_json):
     if entry:
         _, previous, old_snapshot, fields = entry
         finite_scores = all(math.isfinite(scaled) for _, _, scaled in top_metrics)
-        if fields and finite_scores and _can_reuse(fields, previous, metrics, snapshot == old_snapshot):
+        if (fields and finite_scores and _metrics_close(previous, metrics)
+                and _quotes_match(fields, old_snapshot, snapshot)):
             engine = fields.get("engine") or "LLM"
             if not engine.endswith(" (cached)"):
                 engine += " (cached)"

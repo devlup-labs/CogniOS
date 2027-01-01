@@ -95,9 +95,7 @@ class DoctorCooldownTests(unittest.TestCase):
         self.llm.assert_called_once()
 
     def test_snapshot_boundaries_and_invalid_values(self):
-        fields = {"cause": "Busy", "suggested_action": "Inspect"}
-        def reusable(old, new):
-            return doctor._can_reuse(fields, old, new, False)
+        reusable = doctor._metrics_close
         for name, old, new, expected in [
             ("cpu_percent", 0, 1, True), ("cpu_percent", 0, 1.01, False),
             ("disk_read", 100, 105, True), ("disk_read", 100, 105.01, False),
@@ -111,12 +109,11 @@ class DoctorCooldownTests(unittest.TestCase):
         self.assertFalse(reusable({("system", "a"): 1}, {}))
 
     def test_metric_order_and_original_snapshot(self):
-        fields = {"cause": "Busy"}
         first = doctor._metric_snapshot(None, [("a", 100, 2), ("b", 10, 1)])
         reordered = doctor._metric_snapshot(None, [("b", 10, 2), ("a", 104, 1)])
         drifted = doctor._metric_snapshot(None, [("a", 108, 2), ("b", 10, 1)])
-        self.assertTrue(doctor._can_reuse(fields, first, reordered, False))
-        self.assertFalse(doctor._can_reuse(fields, first, drifted, False))
+        self.assertTrue(doctor._metrics_close(first, reordered))
+        self.assertFalse(doctor._metrics_close(first, drifted))
 
     def test_process_peak_and_numeric_action(self):
         process = dict(name="app", kind="cpu", pid=1, metric_label="CPU peak %", metric_value=90)
@@ -154,3 +151,92 @@ class DoctorCooldownTests(unittest.TestCase):
         self.assertEqual(cause, "Recovered")
         self.assertEqual(engine, "Groq")
         self.assertEqual(self.llm.call_count, 2)
+
+    def test_unquoted_pid_and_score_changes_reuse_numeric_cause(self):
+        process = dict(name="app", kind="cpu", pid=42, metric_label="CPU peak %", metric_value=92)
+        self.llm.return_value = '{"cause": "CPU peak 92.00%"}'
+        with patch.object(doctor, "get_top_process", return_value=process):
+            self.alert()
+            process["pid"] = 71
+            self.assertEqual(self.alert()[2], "Groq (cached)")
+            self.assertEqual(self.alert(91.6, scaled=5.3)[2], "Groq (cached)")
+        self.llm.assert_called_once()
+
+    def test_quoted_precision(self):
+        self.llm.return_value = '{"cause": "Memory 91.1%"}'
+        self.alert()
+        self.assertEqual(self.alert(91.13)[2], "Groq (cached)")
+        self.assertEqual(self.alert(91.18)[2], doctor.RULE_BASED_ENGINE)
+        self.llm.assert_called_once()
+
+    def test_pressure_and_iowait_are_percentages(self):
+        self.llm.return_value = '{"cause": "Busy"}'
+        for name in ("cpu_psi_some_avg10", "memory_psi_full_avg10",
+                     "io_psi_some_avg10", "io_psi_full_avg10", "cpu_iowait_time"):
+            with self.subTest(name=name):
+                doctor._recent_calls.clear()
+                self.alert(80, metric=name)
+                self.assertEqual(self.alert(81, metric=name)[2], "Groq (cached)")
+                self.assertEqual(self.alert(81.1, metric=name)[2], doctor.RULE_BASED_ENGINE)
+                doctor._recent_calls.clear()
+                self.alert(2, metric=name)
+                self.assertEqual(self.alert(2.9, metric=name)[2], "Groq (cached)")
+
+    def test_decimal_pid_and_ppid_in_action(self):
+        process = dict(name="app", kind="cpu", pid=42, ppid=11,
+                       metric_label="CPU peak %", metric_value=92)
+        self.llm.return_value = '{"cause": "Busy", "suggested_action": "Check PID 42.0 and PPID 11"}'
+        with patch.object(doctor, "get_top_process", return_value=process):
+            self.alert()
+            process["pid"] = 71
+            self.assertEqual(self.alert()[2], doctor.RULE_BASED_ENGINE)
+            process.update(pid=42, ppid=12)
+            self.assertEqual(self.alert()[2], doctor.RULE_BASED_ENGINE)
+        self.llm.assert_called_once()
+
+    def test_halfway_rounding_and_signed_values(self):
+        for quote, old, new in [("92%", 92.5, 92.51),
+                                ("-2", -2.5, -2.51),
+                                ("+2", 2.5, 2.51)]:
+            with self.subTest(quote=quote):
+                previous = {("raw", "metric"): f"{old:.2f}"}
+                current = {("raw", "metric"): f"{new:.2f}"}
+                self.assertFalse(doctor._quotes_match({"cause": f"Value {quote}."}, previous, current))
+
+    def test_ambiguous_values_all_have_to_match(self):
+        previous = {("raw", "a"): "10.00", ("raw", "b"): "10.00"}
+        current = {("raw", "a"): "10.00", ("raw", "b"): "10.10"}
+        self.assertFalse(doctor._quotes_match({"cause": "Measured 10.00"}, previous, current))
+        self.assertTrue(doctor._quotes_match({"cause": "Review in 30 minutes"}, previous, current))
+
+    def test_invalid_pid_does_not_crash(self):
+        previous = {"pid": "unknown", ("raw", "cpu"): "90.00"}
+        current = {"pid": "unknown", ("raw", "cpu"): "90.00"}
+        self.assertTrue(doctor._quotes_match({"cause": "CPU 90%"}, previous, current))
+
+    def test_grouped_pid_and_leading_decimal(self):
+        previous = {"pid": "1234", ("raw", "cpu"): "0.50"}
+        self.assertFalse(doctor._quotes_match({"cause": "PID 1,234"}, previous,
+                                            {"pid": "1235", ("raw", "cpu"): "0.50"}))
+        self.assertFalse(doctor._quotes_match({"cause": "CPU .5%"}, previous,
+                                            {"pid": "1234", ("raw", "cpu"): "0.60"}))
+
+    def test_attached_units_and_identifiers(self):
+        process = dict(name="app900MB", kind="ram", pid=42,
+                       metric_label="RAM peak (MB)", metric_value=900)
+        for field, quote in (("cause", "900MB"), ("suggested_action", "900.00MB")):
+            with self.subTest(field=field):
+                doctor._recent_calls.clear()
+                process["metric_value"] = 900
+                self.llm.return_value = json.dumps({"cause": "Busy", field: quote})
+                with patch.object(doctor, "get_top_process", return_value=process):
+                    self.alert()
+                    self.assertEqual(self.alert(scaled=5.1)[2], "Groq (cached)")
+                    process["metric_value"] = 910
+                    self.assertEqual(self.alert()[2], doctor.RULE_BASED_ENGINE)
+
+        previous = {("raw", "ram"): "900.00"}
+        current = {("raw", "ram"): "910.00"}
+        for text in ("app900MB", "app900", "900MBprocess", "900widget"):
+            with self.subTest(identifier=text):
+                self.assertTrue(doctor._quotes_match({"cause": text}, previous, current))

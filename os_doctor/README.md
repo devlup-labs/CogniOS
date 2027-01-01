@@ -267,9 +267,12 @@ Upon anomaly detection, packages both raw (human-readable) and scaled metric pay
 OS Doctor caches successful LLM explanations for five minutes per process name
 and issue (or per issue when no process is identified). It compares the original
 top system metrics by name and the process peak: percentage values allow one
-percentage point of change; other values allow 5% of the original magnitude
+percentage point of change (including PSI averages and `cpu_iowait_time`).
+Other values allow 5% of the original magnitude
 (exactly zero must remain zero). Changed metric sets and non-finite values are
-not reusable. If numeric text could be stale, or the metrics drift too far,
+not reusable. Numbers quoted in the cause or suggested action are checked at
+their quoted precision. Changes to unquoted PIDs or scaled scores alone do
+not prevent reuse. If a quoted value changes or the metrics drift too far,
 the current alert receives a rule-based explanation until the cooldown expires.
 Reused answers have ` (cached)` appended to their engine. Failed LLM calls are
 not cached, so the next alert can retry.
