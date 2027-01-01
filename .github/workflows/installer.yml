@@ -1,0 +1,142 @@
+name: installer
+
+# Runs install.sh and uninstall.sh for real, non-interactively, on the
+# distributions the installer supports. tests.yml only checks that the
+# scripts parse.
+on:
+  push:
+    paths:
+      - install.sh
+      - uninstall.sh
+      - requirements.txt
+      - .github/workflows/installer.yml
+      - .github/scripts/check-system-packages.sh
+  pull_request:
+    paths:
+      - install.sh
+      - uninstall.sh
+      - requirements.txt
+      - .github/workflows/installer.yml
+      - .github/scripts/check-system-packages.sh
+  schedule:
+    # Weekly, to catch distribution or PyPI changes that break the install.
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: install (${{ matrix.image }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # start_daemon "" (install.sh treats empty as unset) covers the
+        # no-terminal path: the installer must not ask and must not fail.
+        include:
+          - image: ubuntu:24.04
+            start_daemon: "0"
+          - image: fedora:latest
+            start_daemon: "0"
+          - image: archlinux:latest
+            start_daemon: ""
+    container:
+      image: ${{ matrix.image }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      SRC: /home/tester/src
+    steps:
+      # The installer must run via sudo from a non-root user (it reads
+      # SUDO_USER) and uses runuser and pgrep. git is needed by
+      # actions/checkout. Arch needs a full upgrade first because the image's
+      # package database is not synced; install.sh itself deliberately never
+      # runs "pacman -Sy" (partial upgrades break Arch systems).
+      - name: Prepare container
+        run: |
+          if command -v apt-get >/dev/null 2>&1; then
+            echo 'debconf debconf/frontend select Noninteractive' | debconf-set-selections
+            apt-get update -qq
+            apt-get install -y --no-install-recommends sudo procps util-linux git ca-certificates
+          elif command -v dnf >/dev/null 2>&1; then
+            dnf install -y sudo procps-ng util-linux git-core
+          elif command -v pacman >/dev/null 2>&1; then
+            pacman -Syu --noconfirm --needed sudo procps-ng util-linux git
+          fi
+          useradd --create-home tester
+          echo 'tester ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/tester
+          chmod 440 /etc/sudoers.d/tester
+
+      - uses: actions/checkout@v7
+
+      - name: Copy the checkout to the test user's home
+        run: |
+          cp -a "$GITHUB_WORKSPACE" "$SRC"
+          chown -R tester:tester "$SRC"
+
+      # Installs from the checked-out source: install.sh uses the local copy
+      # because main.py and cognios_as_daemon.py sit next to it. The job fails
+      # if it downloaded the source from main instead.
+      #
+      # systemd is not running in these containers (it is not PID 1 and there
+      # is no user session bus), so the daemon cannot be started. The service
+      # start is skipped (COGNIOS_START_DAEMON=0, or unset with no terminal),
+      # and "systemctl --global enable" only runs where systemctl exists; it
+      # just creates a symlink. The unit file is still written and checked.
+      - name: Install
+        env:
+          START_DAEMON: ${{ matrix.start_daemon }}
+        run: |
+          runuser -u tester -- bash -c 'cd "$SRC" && sudo COGNIOS_START_DAEMON="$START_DAEMON" bash ./install.sh' 2>&1 | tee /tmp/install.log
+          # Match install.sh's own message; pip also prints "Downloading ...".
+          if grep -q '^CogniOS: Downloading' /tmp/install.log; then
+            echo "::error::install.sh downloaded the source instead of using the checkout."
+            exit 1
+          fi
+          if [[ -z "$START_DAEMON" ]] && ! grep -q '^CogniOS: No terminal to ask on' /tmp/install.log; then
+            echo "::error::install.sh did not skip the daemon prompt without a terminal."
+            exit 1
+          fi
+
+      - name: Check system packages
+        run: bash "$SRC/.github/scripts/check-system-packages.sh"
+
+      - name: Check the installation
+        run: |
+          test -x /opt/cognios/.venv/bin/python
+          /opt/cognios/.venv/bin/python -c 'import sys; print(sys.version); assert sys.version_info >= (3, 11)'
+          /opt/cognios/.venv/bin/python -c 'import psutil, sklearn'
+          runuser -u tester -- cognios --help
+          test -x /usr/local/bin/cognios
+          test "$(readlink /usr/bin/cognios)" = /usr/local/bin/cognios
+          test -f /usr/share/applications/cognios.desktop
+          test -f /etc/systemd/user/cognios.service
+
+      - name: Uninstall
+        run: runuser -u tester -- bash -c 'cd "$SRC" && sudo bash ./uninstall.sh --purge'
+
+      # -L as well as -e, so a dangling symlink also counts as left behind.
+      - name: Check everything was removed
+        run: |
+          left=()
+          for path in \
+            /opt/cognios \
+            /usr/local/bin/cognios \
+            /usr/bin/cognios \
+            /usr/share/applications/cognios.desktop \
+            /usr/share/icons/hicolor/256x256/apps/cognios.png \
+            /etc/systemd/user/cognios.service \
+            /etc/systemd/user/default.target.wants/cognios.service; do
+            if [[ -e "$path" || -L "$path" ]]; then
+              left+=("$path")
+            fi
+          done
+          if (( ${#left[@]} > 0 )); then
+            echo "::error::uninstall.sh --purge left behind: ${left[*]}"
+            exit 1
+          fi
+          echo "Everything was removed."

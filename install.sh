@@ -5,9 +5,13 @@ say() { printf 'CogniOS: %s\n' "$*"; }
 warn() { printf 'CogniOS warning: %s\n' "$*" >&2; }
 die() { printf 'CogniOS error: %s\n' "$*" >&2; exit 1; }
 
+# /dev/tty is usually readable by everyone, so try to open it: that fails
+# when there is no controlling terminal (CI, cron, containers).
+has_tty() { { : </dev/tty; } 2>/dev/null; }
+
 ask() {
     local answer
-    [[ -r /dev/tty ]] || die "An interactive terminal is required to answer: $1"
+    has_tty || die "An interactive terminal is required to answer: $1"
     read -r -p "$1 [Y/n] " answer </dev/tty
     [[ -z "$answer" || "$answer" =~ ^[Yy]([Ee][Ss])?$ ]]
 }
@@ -19,13 +23,16 @@ if [[ "${1:-}" == "--update" ]]; then
     shift
 fi
 (( $# == 0 )) || die "Usage: install.sh [--update]"
+# COGNIOS_START_DAEMON: 1 starts the daemon, 0 skips it, unset asks (when
+# there is a terminal to ask on).
+[[ "${COGNIOS_START_DAEMON:-}" =~ ^[01]?$ ]] || die "COGNIOS_START_DAEMON must be 1 or 0."
 if (( EUID != 0 )); then
     if [[ -f "$SCRIPT_PATH" ]]; then
         say "Root access is needed to install system packages and create system-wide command, icon, and service files."
         if [[ "$UPDATE_MODE" == true ]]; then
-            exec sudo --preserve-env=COGNIOS_REPO,COGNIOS_REF,COGNIOS_FORCE_DOWNLOAD bash "$SCRIPT_PATH" --update
+            exec sudo --preserve-env=COGNIOS_REPO,COGNIOS_REF,COGNIOS_FORCE_DOWNLOAD,COGNIOS_START_DAEMON bash "$SCRIPT_PATH" --update
         fi
-        exec sudo --preserve-env=COGNIOS_REPO,COGNIOS_REF,COGNIOS_FORCE_DOWNLOAD bash "$SCRIPT_PATH"
+        exec sudo --preserve-env=COGNIOS_REPO,COGNIOS_REF,COGNIOS_FORCE_DOWNLOAD,COGNIOS_START_DAEMON bash "$SCRIPT_PATH"
     fi
     die "Piped installation needs root. Use: curl -fsSL <installer-url> | sudo bash"
 fi
@@ -99,6 +106,7 @@ else
     [[ -f "$SOURCE_DIR/cognios_as_daemon.py" ]] || die "Downloaded archive does not contain the CogniOS application files."
 fi
 
+# CI checks these lists: keep .github/scripts/check-system-packages.sh in sync.
 if command -v dnf >/dev/null 2>&1; then
     install_packages dnf \
         python3 python3-pip libnotify rsync xcb-util-cursor mesa-libGL nss \
@@ -304,17 +312,40 @@ RestartSec=3
 [Install]
 WantedBy=default.target
 SERVICE
-systemctl --global enable cognios.service
+if command -v systemctl >/dev/null 2>&1; then
+    systemctl --global enable cognios.service
+else
+    warn "systemctl not found; the CogniOS service was installed but not enabled."
+fi
 
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database /usr/share/applications || true
 command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -f -t /usr/share/icons/hicolor || true
 
+START_DAEMON="${COGNIOS_START_DAEMON:-}"
 if [[ "$UPDATE_MODE" == true ]]; then
-    as_user systemctl --user daemon-reload &&
-        as_user systemctl --user restart cognios.service
-elif ask "Start the daemon now?"; then
-    as_user systemctl --user daemon-reload &&
-        as_user systemctl --user start cognios.service
+    if [[ "$START_DAEMON" == 0 ]]; then
+        say "COGNIOS_START_DAEMON=0, so the daemon was not restarted. Restart it with: cognios restart"
+    else
+        as_user systemctl --user daemon-reload &&
+            as_user systemctl --user restart cognios.service
+    fi
+else
+    if [[ -z "$START_DAEMON" ]]; then
+        if ! has_tty; then
+            say "No terminal to ask on, so the daemon was not started."
+            START_DAEMON=0
+        elif ask "Start the daemon now?"; then
+            START_DAEMON=1
+        else
+            START_DAEMON=0
+        fi
+    fi
+    if [[ "$START_DAEMON" == 1 ]]; then
+        as_user systemctl --user daemon-reload &&
+            as_user systemctl --user start cognios.service
+    else
+        say "Start the daemon later with: cognios start"
+    fi
 fi
 
 say "Installation complete."
