@@ -674,7 +674,9 @@ def get_os_doctor_anomaly_score():
                 if row and row[0]:
                     data_obj = json.loads(row[0])
                     anom_score = data_obj.get("anomaly_score")
-                    if anom_score is not None:
+                    if data_obj.get("rule") == "quiet_hour":
+                        score = 50  # "Medium"; the forest's own score is a normal one here
+                    elif anom_score is not None:
                         score = min(99, max(15, int(abs(anom_score) * 450)))
             conn.close()
 

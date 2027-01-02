@@ -12,7 +12,8 @@ from os_doctor.alerts_db import save_model_status, write_to_alerts_table
 from os_doctor.model_versions import training_version
 from os_doctor.sustained import SustainedDetector
 from os_doctor.featuring import get_inference_payload_predict, ML_FEATURES, scale_features
-from config import DB_PATH, WORKLOADS
+from os_doctor.habit_profile import HabitRules
+from config import DB_PATH, WORKLOADS, OS_DOCTOR_HABIT_AWARE
 
 logger = logging.getLogger(__name__)
 
@@ -129,6 +130,60 @@ def _load_models():
     return models
 
 
+def score_sample(raw_df, model, scaler, workload_id, workload_name, focusos_confidence,
+                 habit=None, timestamp=None, detector=None):
+    """
+    Score one sample. Returns (anomaly_score, data); data is the alert to store, or None.
+
+    habit is a HabitRules for the habit-aware mode, timestamp the sample's time.
+    detector is the workload's SustainedDetector; None scores with the forest only.
+    """
+    raw_df = raw_df[ML_FEATURES].apply(pd.to_numeric, errors="coerce").fillna(0.0)
+
+    # Scale with the workload-specific scaler
+    scaled_array = scaler.transform(raw_df.values)
+    scaled_df = pd.DataFrame(scaled_array, columns=ML_FEATURES, index=raw_df.index)
+
+    anomaly_score = model.decision_function(scaled_array)[0]
+    flagged = model.predict(scaled_array)[0] == -1
+    unusual = []
+
+    if habit is not None:
+        try:
+            rescaled, unusual = habit.check(
+                raw_df.to_dict(orient="records")[0], scaled_array, timestamp
+            )
+            if flagged:
+                flagged = model.predict(rescaled)[0] == -1
+        except Exception as e:
+            print(f"[predict] Habit-aware check failed, using the forest only: {e}")
+
+    raw = raw_df.to_dict(orient="records")[0]
+    if detector is None:
+        sources, triggered = (["isolation_forest"] if flagged else []), []
+    else:
+        sources, triggered = detector.evaluate(raw, -1 if flagged else 1)
+
+    if not sources and not unusual:
+        return anomaly_score, None
+
+    data = {
+        "raw": raw,
+        "detectors": sources,
+        "triggered_features": triggered,
+        "scaled": scaled_df.to_dict(orient="records")[0],
+        "workload_id": workload_id,
+        "workload_name": workload_name,
+        "focusos_confidence": focusos_confidence,
+        "anomaly_score": round(anomaly_score, 4),
+    }
+    if habit is not None:
+        data["rule"] = "forest" if sources else "quiet_hour"
+        if unusual:
+            data["unusual_for_hour"] = unusual
+    return anomaly_score, data
+
+
 def flag_anomaly(get_workload_id=None):
     """
     Continuously predict anomalies using the workload-specific baseline.
@@ -151,6 +206,10 @@ def flag_anomaly(get_workload_id=None):
     print(f"[predict] Anomaly detection started. {len(models)} workload model(s) loaded.")
     warned_missing = set()
     previous = object()
+    # "is True": an override of "false" must not switch it on.
+    habit = HabitRules(DB_PATH) if OS_DOCTOR_HABIT_AWARE is True else None
+    if habit is not None:
+        print("[predict] Habit-aware mode on: load is compared with usage_profile.")
 
     try:
         while True:
@@ -193,32 +252,20 @@ def flag_anomaly(get_workload_id=None):
                     time.sleep(5)
                     continue
 
-                raw_df = raw_df[ML_FEATURES].apply(pd.to_numeric, errors="coerce").fillna(0.0)
+                anomaly_score, data = score_sample(
+                    raw_df, model, scaler, workload_id, name, focusos_confidence,
+                    habit, (metadata or {}).get("timestamp"), detector,
+                )
 
-                # Scale with the workload-specific scaler
-                scaled_array = scaler.transform(raw_df.values)
-                scaled_df = pd.DataFrame(scaled_array, columns=ML_FEATURES, index=raw_df.index)
+                print(f"[{name}] Anomaly score: {round(anomaly_score, 4)} (FocusOS conf: {focusos_confidence})")
 
-                anomaly_score = model.decision_function(scaled_array)
-                prediction = model.predict(scaled_array)
-
-                print(f"[{name}] Anomaly score: {round(anomaly_score[0], 4)} (FocusOS conf: {focusos_confidence})")
-
-                raw = raw_df.to_dict(orient="records")[0]
-                sources, triggered = detector.evaluate(raw, prediction[0])
-                if sources:
-                    print(f"[{name}] ⚠ ANOMALY detected! Score: {round(anomaly_score[0], 4)}")
-
-                    data = {
-                        "raw": raw,
-                        "detectors": sources,
-                        "triggered_features": triggered,
-                        "scaled": scaled_df.to_dict(orient="records")[0],
-                        "workload_id": workload_id,
-                        "workload_name": name,
-                        "focusos_confidence": focusos_confidence,
-                        "anomaly_score": round(anomaly_score[0], 4),
-                    }
+                if data is not None:
+                    if data.get("rule") == "quiet_hour":
+                        loads = ", ".join(f"{u['metric']} {u['value']} (usually {u['usual']})"
+                                          for u in data["unusual_for_hour"])
+                        print(f"[{name}] ⚠ Unusual load for this hour: {loads}")
+                    else:
+                        print(f"[{name}] ⚠ ANOMALY detected! Score: {round(anomaly_score, 4)}")
                     write_to_alerts_table(data, metadata)
 
             except Exception as e:

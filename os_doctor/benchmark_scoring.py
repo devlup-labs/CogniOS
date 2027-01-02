@@ -194,6 +194,24 @@ def _markdown_table(headers, rows):
     return "\n".join(lines)
 
 
+def _habit_comparison(forest, habit):
+    def detected(stats, total):
+        return f"{stats['detected']}/{stats[total]} ({_fmt_rate(stats['detection_rate'])})"
+
+    rows = [["Detected faults", detected(forest["overall"], "fault_runs"),
+             detected(habit["overall"], "fault_runs")]]
+    for fault, stats in forest["per_fault"].items():
+        rows.append([f"Detected: {FAULT_LABELS.get(fault, fault)}", detected(stats, "runs"),
+                     detected(habit["per_fault"][fault], "runs")])
+    rows.append(["False alarms", forest["false_alarms"]["false_alarms"],
+                 habit["false_alarms"]["false_alarms"]])
+    rows.append(["False alarms per hour",
+                 _fmt_number(forest["false_alarms"]["false_alarms_per_hour"], 2),
+                 _fmt_number(habit["false_alarms"]["false_alarms_per_hour"], 2)])
+    return ["## Habit-aware comparison (same samples)", "",
+            _markdown_table(["Metric", "Forest only", "Habit-aware"], rows), ""]
+
+
 def render_markdown_report(report):
     """Render the benchmark report dictionary as a Markdown summary."""
     score = report["score"]
@@ -300,6 +318,9 @@ def render_markdown_report(report):
         )
     )
     lines.append("")
+
+    if "habit_aware" in report:
+        lines.extend(_habit_comparison(score, report["habit_aware"]["score"]))
 
     lines.append("## Safety limits and configuration")
     lines.append("")

@@ -231,6 +231,20 @@ def compute_severity_and_confidence(anomaly_score: Optional[float], top_process:
     return severity, confidence
 
 
+def _unusual_for_hour(data_payload: dict) -> tuple:
+    """(metric names, one note about them) of an alert with load unusual for its hour."""
+    names, notes = [], []
+    items = data_payload.get("unusual_for_hour")
+    for item in items if isinstance(items, list) else []:
+        try:
+            notes.append(f"{item['metric']} is {float(item['value']):.1f}, "
+                         f"usually about {float(item['usual']):.1f} at this hour.")
+            names.append(str(item["metric"]))
+        except (KeyError, TypeError, ValueError):
+            continue
+    return names, " ".join(notes)
+
+
 # ---------------------------------------------------------------------------
 # Cooldown / deduplication cache
 # ---------------------------------------------------------------------------
@@ -497,6 +511,7 @@ _ACTION_BY_ISSUE = {
 _SYSTEM_WIDE_ACTION_BY_ISSUE = {
     "High CPU utilization": "No single process is responsible: check overall load with top or htop and any background jobs (updates, indexing, builds).",
     "High memory utilization": "No single process is responsible: check total memory use with free -h and close applications you don't need.",
+    "Unusual load for this hour": "Check what is running with top or htop (backups, updates, forgotten jobs). Ignore this if you started the work yourself.",
 }
 
 
@@ -646,12 +661,21 @@ def process_alert(conn, alert_id, metadata_json, data_json):
 
     process_table = build_process_table(metadata_row, raw_row)
     top_process = get_top_process(process_table)
-    top_metrics = get_top_system_metrics(raw_row, scaled_row)
+    quiet_hour = data_payload.get("rule") == "quiet_hour"
+    unusual, note = _unusual_for_hour(data_payload)
+    # Unusual metrics first: they may not be among the largest scaled values.
+    ranked = get_top_system_metrics(raw_row, scaled_row, len(scaled_row))
+    top_metrics = sorted(ranked, key=lambda m: m[0] not in unusual)[:TOP_N_METRICS]
 
-    severity, confidence = compute_severity_and_confidence(anomaly_score, top_process)
-    issue = determine_issue_label(top_process, top_metrics)
+    if quiet_hour:
+        # The forest calls this score normal, so it says nothing about severity.
+        severity, confidence = "Medium", 60.0
+        issue = "Unusual load for this hour"
+    else:
+        severity, confidence = compute_severity_and_confidence(anomaly_score, top_process)
+        issue = determine_issue_label(top_process, ranked)
 
-    key = (top_process.get("name") if top_process else None, issue)
+    key = (top_process.get("name") if top_process else None, issue, tuple(unusual))
     metrics = _metric_snapshot(top_process, top_metrics)
     snapshot = _display_values(top_process, top_metrics)
     now = time.time()
@@ -673,7 +697,10 @@ def process_alert(conn, alert_id, metadata_json, data_json):
         else:
             print(f"[llm_layer] alert {alert_id}: using current rule-based explanation (cooldown active)")
     else:
-        raw_response = call_gemma(build_prompt(top_process, top_metrics))
+        prompt = build_prompt(top_process, top_metrics)
+        if note:
+            prompt = f"{note}\n\n{prompt}"
+        raw_response = call_gemma(prompt)
         if raw_response is not None:
             llm_fields = parse_llm_response(raw_response)
             llm_fields["engine"] = last_llm_source or "LLM"
@@ -683,6 +710,8 @@ def process_alert(conn, alert_id, metadata_json, data_json):
     if llm_fields is None:
         llm_fields = build_rule_based_explanation(issue, top_process, top_metrics)
         llm_fields["engine"] = RULE_BASED_ENGINE
+        if note:
+            llm_fields["cause"] = f"{note} {llm_fields['cause']}"
 
     diagnosis = {
         "issue": issue,
