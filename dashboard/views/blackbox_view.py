@@ -7,6 +7,7 @@ import streamlit as st
 import dashboard.data_provider as dp
 from dashboard.views.live_fragment import live_fragment
 import config
+from blackbox.report import format_incident_markdown, report_filename
 
 try:
     import plotly.graph_objects as go
@@ -191,7 +192,15 @@ def render():
             50% { opacity: 0.4; }
         }
 
-        /* Event chain item hover */
+        /* Event chain scroll container and hover */
+        div[data-testid="stVerticalBlock"]:has(> div > [data-testid="stHtml"] .forensic-chain-marker) {
+            max-height: 320px;
+            overflow-y: auto;
+            padding-right: 4px;
+        }
+        div[data-testid="stVerticalBlock"] > div:has(> [data-testid="stHtml"] .forensic-chain-marker) {
+            display: none;
+        }
         .forensic-chain-container > div {
             transition: all 0.2s ease;
         }
@@ -529,14 +538,22 @@ def render():
             if "ai_postmortem" not in st.session_state:
                 st.session_state["ai_postmortem"] = ""
 
+            if "ai_initial_postmortem" not in st.session_state:
+                st.session_state["ai_initial_postmortem"] = ""
+
             if "bb_chat_history" not in st.session_state:
                 st.session_state["bb_chat_history"] = []
 
             # Generate initial AI postmortem
             if not st.session_state["ai_postmortem"]:
                 with st.spinner("Analyzing telemetry..."):
-                    st.session_state["ai_postmortem"] = dp.get_ai_post_mortem(
-                        scrub_minutes=scrub_val
+                    initial_summary, from_groq = dp.get_ai_post_mortem(
+                        scrub_minutes=scrub_val,
+                        return_source=True,
+                    )
+                    st.session_state["ai_postmortem"] = initial_summary
+                    st.session_state["ai_initial_postmortem"] = (
+                        initial_summary if from_groq else ""
                     )
 
             # Display current AI response
@@ -570,6 +587,7 @@ def render():
             if st.button("Clear Conversation", key="bb_clear_chat"):
                 st.session_state["bb_chat_history"] = []
                 st.session_state["ai_postmortem"] = ""
+                st.session_state["ai_initial_postmortem"] = ""
                 st.rerun(scope="fragment")
 
             # Query input form
@@ -613,28 +631,37 @@ def render():
         """)
 
         if event_chain and len(event_chain) > 0:
-            events_html = []
-            for ev in event_chain:
-                badge_color = ev.get('color', '#f59e0b')
-                badge_level = ev.get('level', 'WARN')
-                ev_time = ev.get('time', '??:??')
-                ev_msg = ev.get('msg', '')
-                events_html.append(
-                    f'<div style="display:flex; align-items:center; gap:14px; padding:10px 16px; '
-                    f'background:#101725; border-radius:8px; margin-bottom:8px; border-left:3px solid {badge_color}; '
-                    f'font-family:\'JetBrains Mono\', monospace; font-size:13px; box-shadow:0 2px 8px rgba(0,0,0,0.2);">'
-                    f'<span style="color:#64748b; font-weight:600; min-width:65px;">{ev_time}</span>'
-                    f'<span style="color:{badge_color}; font-weight:700; min-width:48px;">{badge_level}:</span>'
-                    f'<span style="color:#e2e8f0; flex-grow:1;">{ev_msg}</span>'
-                    f'</div>'
-                )
-
-            full_chain_markup = "".join(events_html)
-            st.html(
-                f'<div class="forensic-chain-container" style="max-height:320px; overflow-y:auto; padding-right:4px;">'
-                f'{full_chain_markup}'
-                f'</div>'
-            )
+            ai_summary_text = st.session_state.get("ai_initial_postmortem") or None
+            with st.container(border=False):
+                st.html('<span class="forensic-chain-marker" aria-hidden="true"></span>')
+                for idx, ev in enumerate(event_chain):
+                    badge_color = ev.get('color', '#f59e0b')
+                    badge_level = ev.get('level', 'WARN')
+                    ev_time = ev.get('time', '??:??')
+                    ev_msg = ev.get('msg', '')
+                    ev_col, btn_col = st.columns([5.0, 1.2], vertical_alignment="center")
+                    with ev_col:
+                        st.html(
+                            f'<div class="forensic-chain-container">'
+                            f'<div style="display:flex; align-items:center; gap:14px; padding:10px 16px; '
+                            f'background:#101725; border-radius:8px; margin-bottom:8px; border-left:3px solid {badge_color}; '
+                            f'font-family:\'JetBrains Mono\', monospace; font-size:13px; box-shadow:0 2px 8px rgba(0,0,0,0.2);">'
+                            f'<span style="color:#64748b; font-weight:600; min-width:65px;">{ev_time}</span>'
+                            f'<span style="color:{badge_color}; font-weight:700; min-width:48px;">{badge_level}:</span>'
+                            f'<span style="color:#e2e8f0; flex-grow:1;">{ev_msg}</span>'
+                            f'</div>'
+                            f'</div>'
+                        )
+                    with btn_col:
+                        md_report = format_incident_markdown(ev, ai_summary=ai_summary_text)
+                        st.download_button(
+                            "Export report",
+                            data=md_report,
+                            file_name=report_filename(ev),
+                            mime="text/markdown",
+                            key=f"bb_export_{idx}_{ev.get('type', 'incident')}_{ev.get('timestamp', ev_time)}",
+                            use_container_width=True,
+                        )
         else:
             st.html(
                 '<div style="padding:16px 20px; background:rgba(0, 245, 196, 0.04); border:1px solid rgba(0, 245, 196, 0.2); '
