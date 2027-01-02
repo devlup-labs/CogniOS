@@ -79,7 +79,9 @@ def open_incident(conn: sqlite3.Connection, incident_id: int) -> tuple[sqlite3.C
     memory = sqlite3.connect(":memory:", check_same_thread=False)
     memory.execute(schema)
     rows = json.loads(found[1])
-    columns = list(rows[0])
+    # An incident may be older than the schema: load only the columns both have.
+    current = {c[1] for c in memory.execute("PRAGMA table_info(blackbox_telemetry)")}
+    columns = [c for c in rows[0] if c in current]
     memory.executemany(
         f"INSERT INTO blackbox_telemetry ({', '.join(columns)}) "
         f"VALUES ({', '.join('?' for _ in columns)})",

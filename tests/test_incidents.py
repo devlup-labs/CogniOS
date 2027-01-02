@@ -52,6 +52,20 @@ class TestIncidents(unittest.TestCase):
         self.assertIsNone(save_incident(self.conn, now, ["stale heartbeat"]))
         self.assertEqual(len(list_incidents(self.conn)), 1)
 
+    def test_incident_saved_under_an_older_schema_still_opens(self):
+        now = time.time()
+        self.add_rows(now - 19)
+        incident_id = save_incident(self.conn, now, ["stale heartbeat"])
+        # A column the incident has is later renamed, so the saved name is unknown.
+        self.conn.execute("ALTER TABLE blackbox_telemetry RENAME COLUMN cpu_usage_percent TO cpu_percent")
+
+        memory, _ = open_incident(self.conn, incident_id)
+        self.addCleanup(memory.close)
+
+        count, cpu = memory.execute("SELECT count(*), max(cpu_percent) FROM blackbox_telemetry").fetchone()
+        self.assertEqual(count, 20)
+        self.assertIsNone(cpu)
+
     def test_nothing_is_saved_without_telemetry(self):
         self.assertIsNone(save_incident(self.conn, time.time(), ["system journal"]))
         self.assertEqual(list_incidents(self.conn), [])
