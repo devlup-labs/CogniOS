@@ -3,6 +3,7 @@ import json
 import sqlite3
 import time
 from config import DB_PATH
+from collectors.ebpf_runqlat import COLUMNS as RUNQ_COLUMNS
 
 
 def _harden_connection(conn):
@@ -27,7 +28,7 @@ def ensure_wal_mode(db_path=DB_PATH):
         cursor = conn.cursor()
         cursor.execute("PRAGMA table_info(layer1_sys)")
         columns = [row[1] for row in cursor.fetchall()]
-        needed = {"num_threads": "INTEGER", "udp_tcp_ratio": "REAL", **LAYER1_NEW_COLUMNS}
+        needed = {"num_threads": "INTEGER", "udp_tcp_ratio": "REAL", **LAYER1_NEW_COLUMNS, **RUNQ_COLUMNS}
         for col, col_type in needed.items():
             if col not in columns:
                 cursor.execute(f"ALTER TABLE layer1_sys ADD COLUMN {col} {col_type}")
@@ -214,7 +215,7 @@ def create_connection(db_path):
     # missing columns here (num_threads + the OS Doctor columns + udp_tcp_ratio).
     cursor.execute("PRAGMA table_info(layer1_sys)")
     columns = [row[1] for row in cursor.fetchall()]
-    needed = {"num_threads": "INTEGER", "udp_tcp_ratio": "REAL", **LAYER1_NEW_COLUMNS}
+    needed = {"num_threads": "INTEGER", "udp_tcp_ratio": "REAL", **LAYER1_NEW_COLUMNS, **RUNQ_COLUMNS}
     for col, col_type in needed.items():
         if col not in columns:
             try:
@@ -230,7 +231,7 @@ def create_connection(db_path):
 def write_layer1(conn, timestamp, cpu_usage_percent, cpu_freq, cpu_user_time, cpu_system_time, cpu_idle_time, cpu_iowait_time, cpu_busy_time, cpu_ctx_switches, memory_percent, memory_used, memory_available, memory_cached, memory_buffers, swap_percent, swap_sin, swap_sout, disk_usage_percent, disk_read_mb_s, disk_write_mb_s, disk_read_time, disk_write_time, load_avg_1, load_avg_5, load_avg_15, total_processes, running_processes, sleeping_processes, zombie_processes, avg_temp, max_temp, battery_percent, net_rate_mb_s, net_bytes_sent, net_bytes_recv, net_packets_sent, net_packets_recv, net_errs, net_drops, process_data, num_threads, **new_columns):
     # new_columns: the OS Doctor values + udp_tcp_ratio, passed by name.
     # Missing ones are stored as NULL. An unknown name is a typo, so fail loudly.
-    _all_extra_columns = {**LAYER1_NEW_COLUMNS, "udp_tcp_ratio": "REAL"}
+    _all_extra_columns = {**LAYER1_NEW_COLUMNS, "udp_tcp_ratio": "REAL", **RUNQ_COLUMNS}
     unknown = set(new_columns) - set(_all_extra_columns)
     if unknown:
         raise ValueError(f"write_layer1: unknown column(s) {sorted(unknown)}")
