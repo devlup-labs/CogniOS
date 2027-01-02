@@ -7,6 +7,7 @@ import time
 import sqlite3
 import streamlit as st
 import dashboard.data_provider as dp
+from dashboard.views.live_fragment import live_fragment
 import psutil
 from config import DB_PATH
 
@@ -35,7 +36,7 @@ def _pct_bar(value: float, color: str = "#00f5c4") -> str:
     )
 
 
-@st.fragment(run_every=1)
+@live_fragment
 def render():
     affinity_data = dp.get_processor_affinity_matrix()
     events = dp.get_focusos_events()

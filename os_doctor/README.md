@@ -6,7 +6,7 @@
 
 ## 1. Introduction
 
-OSDoctor is an intelligent observability system that continuously monitors operating system telemetry, detects abnormal system behavior using machine learning (Isolation Forest), identifies the likely root cause with an LLM (Groq, falling back to Gemini, then a local Ollama, then a rule-based explanation that needs no LLM), and explains issues in clear natural language. Its objective is to answer the question: *"Why is my laptop slow right now?"*
+OSDoctor is an intelligent observability system that continuously monitors operating system telemetry, detects abnormal system behavior using machine learning (Isolation Forest), identifies the likely root cause with an LLM (Groq, falling back to Gemini, then a rule-based explanation that needs no LLM), and explains issues in clear natural language. Its objective is to answer the question: *"Why is my laptop slow right now?"*
 
 ---
 
@@ -47,7 +47,7 @@ Isolation Forest Predictor (i_forest_predict.py)
                │
                ▼
         LLM Explanation Layer (llm_layer.py)
-        [Groq → Gemini → local Ollama → rule-based fallback]
+        [Groq → Gemini → rule-based fallback]
                │
                ▼
          alerts.db (diagnoses table)
@@ -97,6 +97,24 @@ machine-specific, so retraining on your own hardware also gives better results.
 
 Training warns if fewer than 256 rows were collected, or if a feature never
 changed (the model cannot detect anomalies in a constant feature).
+
+### Upgrading scikit-learn
+
+Each entry in `models/manifest.json` records the scikit-learn version that trained
+a workload's model and scaler. If a pair fails to load, check the OS Doctor
+dashboard or daemon log for the filename, versions and retraining command.
+Other loaded workloads remain available.
+
+1. Install the target scikit-learn version in a separate environment. Keep the
+   project pins unchanged until you have verified the new files.
+2. Collect training data as described above if needed. Run
+   `python -m os_doctor.i_forest_train --workload coding` from the repository
+   root, repeating for browsing, gaming and any other baseline you ship.
+3. Check each version in the manifest. Run `PYTHONPATH=. python -m unittest discover tests`
+   on Linux, restart the daemon and check the dashboard for load failures.
+4. Once every pair works, update the pins in `requirements.txt` and
+   `pyproject.toml`, refresh `uv.lock` with `uv lock`, and align the CI install
+   command. Commit the verified pairs and manifest with the dependency changes.
 
 ## 6. Accuracy Benchmark with Controlled Faults
 
@@ -177,14 +195,15 @@ This module bridges transactional database storage and in-memory multi-dimension
 - **Description:** Queries the SQLite database safely in WAL mode to extract the latest rolling historical sliding window of system telemetry rows.
 - **Input:**
   - `DB_PATH` (str): Absolute path to the centralized SQLite database.
-  - `window_size` (int): Number of historical rows to fetch (default: 120 samples / 2 minutes).
+  - `window_size` (int): Number of historical rows to fetch (default: 150).
+- **Time gaps:** Only rows after the last pause longer than `OS_DOCTOR_MAX_GAP_SEC` (10 s) and from the last `OS_DOCTOR_WINDOW_SEC` (150 s) are used. After a suspend, reboot or daemon restart, inference is skipped until there are `OS_DOCTOR_WARMUP_SEC` (120 s) of new telemetry. The values are in `config.py`.
 - **Output:** `sys_vec` (pd.DataFrame): Single-row vector containing rolling averages, gradients, and scaled system telemetry metrics.
 
 ---
 
 ### 2. `extract_and_engineer_processes`
 
-- **Description:** Queries process telemetry to extract historical sliding windows of top process CPU and RAM metrics.
+- **Description:** Queries process telemetry to extract historical sliding windows of top process CPU and RAM metrics. The top-5 slots can hold a different process on every tick, so there are no gradients per slot.
 - **Input:**
   - `DB_PATH` (str): Absolute path to centralized SQLite database.
   - `window_size` (int): Number of historical process samples to fetch (default: 24 samples).
@@ -259,5 +278,36 @@ Upon anomaly detection, packages both raw (human-readable) and scaled metric pay
 - Rebuilds the top CPU/RAM process table from the alert's metadata and picks the single worst offender.
 - Ranks system metrics by how far they deviate from the baseline (scaled value).
 - Computes the issue label, severity and confidence with fixed rules, so they are consistent every time.
-- Asks an LLM for a one-sentence cause and one suggested action: Groq (`GROQ_API_KEY`, `GROQ_MODEL`), then Gemini (`GEMINI_API_KEY`), then a local Ollama. If none answers, `build_rule_based_explanation()` writes the cause from the measured values only.
-- Caches explanations for 5 minutes per (process, score) so repeated alerts don't re-call the API, and sends a desktop notification for High/Critical diagnoses (rate-limited).
+- Asks an LLM for a one-sentence cause and one suggested action: Groq (`GROQ_API_KEY`, `GROQ_MODEL`), then Gemini (`GEMINI_API_KEY`). If neither answers, `build_rule_based_explanation()` writes the cause from the measured values only.
+- Caches explanations for 5 minutes per (process, issue) so repeated alerts don't re-call the API, and sends a desktop notification for High/Critical diagnoses (rate-limited).
+- Marks malformed alert rows (`skipped = 1` in `alerts`) so they are not re-fetched on every poll cycle.
+
+### Explanation cooldown
+
+OS Doctor caches successful LLM explanations for five minutes per process name
+and issue (or per issue when no process is identified). It compares the original
+top system metrics by name and the process peak: percentage values allow one
+percentage point of change (including PSI averages and `cpu_iowait_time`).
+Other values allow 5% of the original magnitude
+(exactly zero must remain zero). Changed metric sets and non-finite values are
+not reusable. Numbers quoted in the cause or suggested action are checked at
+their quoted precision. Changes to unquoted PIDs or scaled scores alone do
+not prevent reuse. If a quoted value changes or the metrics drift too far,
+the current alert receives a rule-based explanation until the cooldown expires.
+Reused answers have ` (cached)` appended to their engine. Failed LLM calls are
+not cached, so the next alert can retry.
+
+### Sustained resource alerts
+
+OS Doctor also checks each metric against up to 60 recent samples for the
+current workload. After three samples the limit is the median plus the
+largest of six scaled median absolute deviations, 10% of the absolute
+median or a metric specific minimum rise (see MIN_RISE in sustained.py).
+Once a spike lasts long enough, readings enter the rolling baseline again.
+Each episode alerts at most once. A new episode must start after cooldown.
+
+Set `COGNIOS_SUSTAIN_SECONDS` (default 10) to adjust how long a metric must
+stay high and `COGNIOS_COOLDOWN_SECONDS` (default 60) to space out repeat
+alerts per metric. Both accept nonnegative seconds. Isolation Forest can
+still alert immediately. When both fire together, one alert records both
+sources in `detectors` and the affected metrics in `triggered_features`.

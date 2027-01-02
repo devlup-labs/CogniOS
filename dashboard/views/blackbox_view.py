@@ -5,6 +5,7 @@ import time
 import pandas as pd
 import streamlit as st
 import dashboard.data_provider as dp
+from dashboard.views.live_fragment import live_fragment
 import config
 from blackbox.report import format_incident_markdown, report_filename
 
@@ -19,7 +20,7 @@ def _on_scrub_preset(offset_minutes: int):
     st.session_state["bb_scrub_val"] = offset_minutes
 
 
-@st.fragment(run_every=2)
+@live_fragment
 def render():
     # Enhanced CSS for better UI
     st.markdown("""
@@ -511,14 +512,21 @@ def render():
 
     with col_ai:
         with st.container(border=True):
-            groq_model_name = os.getenv("GROQ_MODEL") or getattr(config, "GROQ_MODEL", "llama-3.3-70b-versatile")
-            model_badge = groq_model_name.split("/")[-1].upper()
+            # Without a Groq key get_ai_post_mortem() runs a local rule-based
+            # analysis, so don't label it as Groq output.
+            if dp.get_groq_api_key():
+                groq_model_name = os.getenv("GROQ_MODEL") or getattr(config, "GROQ_MODEL", "llama-3.3-70b-versatile")
+                panel_title = "Groq AI Synthesis"
+                model_badge = groq_model_name.split("/")[-1].upper()
+            else:
+                panel_title = "Local Analysis"
+                model_badge = "NO GROQ KEY"
 
             st.html(f"""
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
                     <div style="display:flex; align-items:center; gap:8px;">
                         <span style="color:#00f5c4; font-size:16px;"><i class="fa-solid fa-brain"></i></span>
-                        <h3 style="margin:0; font-size:17px; font-weight:700; color:#ffffff;">Groq AI Synthesis</h3>
+                        <h3 style="margin:0; font-size:17px; font-weight:700; color:#ffffff;">{panel_title}</h3>
                     </div>
                     <span class="cognios-badge" style="font-size:10px; padding:2px 8px;">
                         {model_badge}

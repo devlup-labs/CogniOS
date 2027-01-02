@@ -1,8 +1,10 @@
 import os
 import json
 import time
-import hashlib
+import math
+import re
 import sqlite3
+from decimal import Decimal, InvalidOperation, ROUND_HALF_EVEN, ROUND_HALF_UP, localcontext
 from typing import Any, Dict, Optional
 
 try:
@@ -77,7 +79,7 @@ out, base "cause" on the system-level metrics instead and say so plainly.
 
 
 # ---------------------------------------------------------------------------
-# Process <-> metric correlation (unchanged from the Ollama version)
+# Process <-> metric correlation
 # ---------------------------------------------------------------------------
 
 def build_process_table(metadata_row: dict, raw_row: dict) -> list:
@@ -104,11 +106,9 @@ def build_process_table(metadata_row: dict, raw_row: dict) -> list:
         if prefix == "cpu":
             fields["metric_label"] = "CPU peak %"
             fields["metric_value"] = raw_row.get(f"cpu_{idx}_cpu_peak")
-            fields["metric_gradient"] = raw_row.get(f"cpu_{idx}_cpu_peak_gradient")
         elif prefix == "ram":
             fields["metric_label"] = "RAM peak (MB)"
             fields["metric_value"] = raw_row.get(f"ram_{idx}_peak")
-            fields["metric_gradient"] = raw_row.get(f"ram_{idx}_peak_gradient")
             fields["open_fds"] = raw_row.get(f"ram_{idx}_open_fds")
 
     return list(slots.values())
@@ -184,6 +184,12 @@ def determine_issue_label(top_process: Optional[dict], top_metrics: list) -> str
             return "High disk I/O"
         if "net" in worst_name:
             return "Network anomaly"
+        if "cpu_frequency" in worst_name:
+            # A clock-speed change, not load: calling it "High CPU" is wrong
+            # when CPU usage itself is low.
+            return "CPU frequency change"
+        if "context_switch" in worst_name or "nr_running" in worst_name:
+            return "Scheduler congestion"
         if "cpu" in worst_name:
             return "High CPU utilization"
         if "memory" in worst_name:
@@ -228,35 +234,90 @@ def compute_severity_and_confidence(anomaly_score: Optional[float], top_process:
 # ---------------------------------------------------------------------------
 # Cooldown / deduplication cache
 # ---------------------------------------------------------------------------
-# In-memory only — {fingerprint: (timestamp, llm_fields)}. Caches the actual
-# explanation text too, not just the timestamp, so a cooldown "skip" reuses
-# the real cause/suggested_action from the last live call instead of
-# printing a misleading "no output" placeholder.
-_recent_calls: Dict[str, tuple] = {}
+_recent_calls: Dict[tuple, tuple] = {}
 
 
-def _fingerprint(top_process: Optional[dict], anomaly_score: Optional[float]) -> str:
-    """Groups anomalies by offending process name + rounded score, so minor
-    noise between ticks doesn't count as a brand-new anomaly."""
-    name = top_process.get("name") if top_process else "system"
-    rounded_score = round((anomaly_score or 0.0), 1)
-    raw = f"{name}:{rounded_score}"
-    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+def _metric_snapshot(top_process, top_metrics):
+    """Match raw values by name, independently of the ranking order."""
+    values = {("system", name): raw for name, raw, _ in top_metrics}
+    if top_process:
+        values[("process", top_process.get("metric_label", ""))] = top_process.get("metric_value")
+    return values
 
 
-def _get_cached_explanation(fingerprint: str) -> Optional[dict]:
-    """Returns the cached llm_fields dict if still within cooldown, else None."""
-    entry = _recent_calls.get(fingerprint)
-    if entry is None:
-        return None
-    cached_at, llm_fields = entry
-    if time.time() - cached_at > COOLDOWN_SECONDS:
-        return None
-    return llm_fields
+def _display_values(process, metrics):
+    """Keep the numeric inputs as shown to the model, keyed independently of rank."""
+    values = {}
+    for name, raw, scaled in metrics:
+        values["raw", name] = f"{raw:.2f}"
+        values["score", name] = f"{scaled:+.2f}"
+    if process:
+        values["peak"] = f"{float(process['metric_value']):.2f}"
+        for key in ("pid", "ppid"):
+            if process.get(key) is not None:
+                values[key] = str(process[key])
+    return values
 
 
-def _store_explanation(fingerprint: str, llm_fields: dict) -> None:
-    _recent_calls[fingerprint] = (time.time(), llm_fields)
+def _quotes_match(fields, previous, current):
+    """A quoted number must still match at the precision used in the answer."""
+    text = f"{fields.get('cause')} {fields.get('suggested_action')}"
+    with localcontext() as ctx:
+        number_pattern = r"[+-]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)"
+        units = r"(?:[KMGT]?i?B(?:/s|ps)?|bytes?|ms|s|[KMGT]?Hz)"
+        pattern = rf"(?<![\w.])({number_pattern})(?:(%)(?!\w)|(?={units}(?!\w))|(?!\w))(?!\.\d)"
+        for number, percent in re.findall(pattern, text, flags=re.IGNORECASE):
+            quoted = Decimal(number.replace(",", ""))
+            digits = min(len(number.partition(".")[2]), 2)
+
+            def matches(value, require_all=False):
+                # Models can use either conventional or half-even rounding.
+                results = []
+                for rounding in (ROUND_HALF_UP, ROUND_HALF_EVEN):
+                    ctx.rounding = rounding
+                    results.append(Decimal(format(Decimal(value), f".{digits}f")) == quoted)
+                return all(results) if require_all else any(results)
+
+            # Ambiguous quotes must still agree with every matching input.
+            for key, old in previous.items():
+                if key in ("pid", "ppid"):
+                    try:
+                        if not percent and Decimal(old) == quoted and current.get(key) != old:
+                            return False
+                    except InvalidOperation:
+                        if current.get(key) != old:
+                            return False
+                elif old != current.get(key) and not (percent and key[0] == "score"):
+                    value = Decimal(old)
+                    if not value.is_finite():
+                        return False
+                    if not matches(value):
+                        continue
+                    if key not in current or not matches(current[key], require_all=True):
+                        return False
+    return True
+
+
+def _metrics_close(previous, current):
+    """Allow one percentage point or 5% of the original magnitude (zero stays zero)."""
+    if previous.keys() != current.keys():
+        return False
+    for key, old in previous.items():
+        _, name = key
+        try:
+            old, new = float(old), float(current[key])
+        except (TypeError, ValueError, OverflowError):
+            return False
+        if not (math.isfinite(old) and math.isfinite(new)):
+            return False
+        name = name.lower()
+        percentage = ("percent" in name or "%" in name or "_psi_" in name
+                      or name == "cpu_iowait_time")
+        tolerance = 1.0 if percentage else abs(old) * 0.05
+        if abs(new - old) > tolerance:
+            return False
+
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -274,7 +335,7 @@ def build_prompt(top_process: Optional[dict], top_metrics: list) -> str:
         process_block = "  (no single process stood out this tick)"
 
     metric_lines = "\n".join(
-        f"  - {name}: {raw_value:.2f} (deviation from baseline: {scaled_value:+.2f})"
+        f"  - {name}: {raw_value:.2f} (robust anomaly score: {scaled_value:+.2f}; 0 is typical)"
         for name, raw_value, scaled_value in top_metrics
     ) or "  (no additional metrics available)"
 
@@ -293,14 +354,22 @@ Respond with the JSON object described in your instructions."""
 # LLM Diagnosis: Groq API (Primary) with multi-model fallback & optional Gemini
 # ---------------------------------------------------------------------------
 
-import requests
+# Which engine produced the last call_llm() answer, e.g. "Groq (llama-3.3-70b)";
+# None when nothing answered. Read by process_alert() so the dashboard can say
+# where a diagnosis came from. The LLM daemon runs in a single thread.
+last_llm_source: Optional[str] = None
 
-OLLAMA_URL = "http://localhost:11434/api/generate"
+# Stored as the engine of diagnoses written without any LLM.
+RULE_BASED_ENGINE = "Rule-based (no LLM reachable)"
+
 
 def call_llm(user_prompt: str, retries: int = 2) -> Optional[str]:
     """
-    Calls Groq API as primary engine, with fallback models and optional Gemini/Ollama.
+    Calls Groq API as primary engine, with fallback models and optional Gemini.
+    Sets last_llm_source to the engine that answered.
     """
+    global last_llm_source
+    last_llm_source = None
     # 1. Primary: Groq API
     effective_groq_key = (
         os.environ.get("GROQ_API_KEY")
@@ -332,6 +401,7 @@ def call_llm(user_prompt: str, retries: int = 2) -> Optional[str]:
                     )
                     text = completion.choices[0].message.content
                     if text and text.strip():
+                        last_llm_source = f"Groq ({m})"
                         return text.strip()
                 except Exception as exc:
                     err_s = str(exc).lower()
@@ -348,6 +418,7 @@ def call_llm(user_prompt: str, retries: int = 2) -> Optional[str]:
                             )
                             text = completion.choices[0].message.content
                             if text and text.strip():
+                                last_llm_source = f"Groq ({m})"
                                 return text.strip()
                         except Exception:
                             pass
@@ -375,28 +446,14 @@ def call_llm(user_prompt: str, retries: int = 2) -> Optional[str]:
                         max_output_tokens=200,
                     ),
                 )
-                return getattr(response, "text", None)
+                text = getattr(response, "text", None)
+                if text:
+                    last_llm_source = f"Gemini ({GEMMA_MODEL})"
+                return text
             except Exception as e:
                 last_error = e
                 time.sleep(1.5 * (attempt + 1))
         print(f"[llm_layer] Gemini fallback failed: {last_error}")
-
-    # 3. Tertiary fallback: local Ollama server if running
-    try:
-        payload = {
-            "model": "gemma2:2b",
-            "system": SYSTEM_PROMPT,
-            "prompt": user_prompt,
-            "stream": False,
-            "options": {"temperature": 0.2},
-        }
-        resp = requests.post(OLLAMA_URL, json=payload, timeout=5)
-        if resp.status_code == 200:
-            text = resp.json().get("response", "")
-            if text:
-                return text
-    except Exception:
-        pass
 
     return None
 
@@ -432,13 +489,21 @@ _ACTION_BY_ISSUE = {
     "High disk I/O": "Find the process doing heavy reads/writes (e.g. iotop) and pause it if it is not urgent.",
     "Network anomaly": "Check connectivity and which process is using the network; retransmits point to a poor link.",
     "Scheduler congestion": "Too many runnable tasks for the cores; reduce parallel jobs or deprioritise background work.",
+    "CPU frequency change": "Usually power management (battery saver, thermal limits); check the power profile and temperatures if the system feels slow.",
+}
+
+# Used instead of _ACTION_BY_ISSUE when no single process stood out, so the
+# action never points at "that process" when there isn't one.
+_SYSTEM_WIDE_ACTION_BY_ISSUE = {
+    "High CPU utilization": "No single process is responsible: check overall load with top or htop and any background jobs (updates, indexing, builds).",
+    "High memory utilization": "No single process is responsible: check total memory use with free -h and close applications you don't need.",
 }
 
 
 def build_rule_based_explanation(issue: str, top_process: Optional[dict], top_metrics: list) -> dict:
     """Plain-language cause/action built only from measured values.
 
-    Used when no LLM (Groq, Gemini or local Ollama) is reachable, so OS Doctor
+    Used when no LLM (Groq or Gemini) is reachable, so OS Doctor
     stays useful without an API key and never invents numbers.
     """
     if top_process:
@@ -452,17 +517,22 @@ def build_rule_based_explanation(issue: str, top_process: Optional[dict], top_me
         cause = "No single process stood out; the anomaly is system-wide"
 
     if top_metrics:
+        # `scaled` is the RobustScaler output, (value - median) / IQR, not a
+        # difference from the baseline; where training data had no spread the
+        # IQR is 1, so the score would just repeat the raw value as a "delta".
         details = ", ".join(
-            f"{name} = {raw:.2f} ({scaled:+.1f} from baseline)"
+            f"{name} = {raw:.2f} (anomaly score {scaled:+.1f}, typical is 0)"
             for name, raw, scaled in top_metrics[:3]
         )
         cause += f". Most unusual system metrics: {details}."
     else:
         cause += "."
 
-    action = _ACTION_BY_ISSUE.get(
-        issue, "Review the processes and metrics above; no LLM was available for a detailed explanation."
-    )
+    default_action = "Review the processes and metrics above; no LLM was available for a detailed explanation."
+    if top_process:
+        action = _ACTION_BY_ISSUE.get(issue, default_action)
+    else:
+        action = _SYSTEM_WIDE_ACTION_BY_ISSUE.get(issue) or _ACTION_BY_ISSUE.get(issue, default_action)
     return {"cause": cause, "suggested_action": action}
 
 
@@ -481,6 +551,7 @@ def init_diagnoses_table(conn):
             suggested_action  TEXT,
             confidence        REAL,
             created_at        TEXT DEFAULT CURRENT_TIMESTAMP,
+            engine            TEXT,
             FOREIGN KEY (alert_id) REFERENCES {ALERTS_TABLE_NAME}(id)
         )
     ''')
@@ -489,7 +560,7 @@ def init_diagnoses_table(conn):
     cols = {row[1] for row in cursor.fetchall()}
     for col, col_type in [("issue", "TEXT"), ("cause", "TEXT"), ("severity", "TEXT"),
                           ("suggested_action", "TEXT"), ("confidence", "REAL"),
-                          ("created_at", "TEXT DEFAULT CURRENT_TIMESTAMP")]:
+                          ("created_at", "TEXT DEFAULT CURRENT_TIMESTAMP"), ("engine", "TEXT")]:
         if col not in cols:
             try:
                 conn.execute(f"ALTER TABLE {DIAGNOSES_TABLE_NAME} ADD COLUMN {col} {col_type}")
@@ -504,8 +575,8 @@ _last_doctor_alert_time = 0.0
 def write_diagnosis(conn, alert_id, diagnosis):
     conn.execute(
         f"""INSERT INTO {DIAGNOSES_TABLE_NAME}
-            (alert_id, issue, cause, severity, suggested_action, confidence)
-            VALUES (?, ?, ?, ?, ?, ?)""",
+            (alert_id, issue, cause, severity, suggested_action, confidence, engine)
+            VALUES (?, ?, ?, ?, ?, ?, ?)""",
         (
             alert_id,
             diagnosis.get("issue"),
@@ -513,6 +584,7 @@ def write_diagnosis(conn, alert_id, diagnosis):
             diagnosis.get("severity"),
             diagnosis.get("suggested_action"),
             diagnosis.get("confidence"),
+            diagnosis.get("engine"),
         ),
     )
     conn.commit()
@@ -547,7 +619,7 @@ def fetch_undiagnosed_alerts(conn):
         SELECT a.id, a.metadata, a.data
         FROM {ALERTS_TABLE_NAME} a
         LEFT JOIN {DIAGNOSES_TABLE_NAME} d ON d.alert_id = a.id
-        WHERE d.id IS NULL
+        WHERE d.id IS NULL AND a.skipped = 0
         ORDER BY a.id ASC
     """)
     return cursor.fetchall()
@@ -563,9 +635,13 @@ def process_alert(conn, alert_id, metadata_json, data_json):
         data_payload = json.loads(data_json)
         raw_row = data_payload["raw"]
         scaled_row = data_payload["scaled"]
+        if not all(isinstance(v, dict) for v in (metadata_row, raw_row, scaled_row)):
+            raise TypeError("alert metadata, raw, and scaled must be JSON objects")
         anomaly_score = data_payload.get("anomaly_score")
     except (json.JSONDecodeError, KeyError, TypeError) as e:
         print(f"[llm_layer] alert {alert_id}: malformed row, skipping ({e})")
+        conn.execute(f"UPDATE {ALERTS_TABLE_NAME} SET skipped = 1 WHERE id = ?", (alert_id,))
+        conn.commit()
         return
 
     process_table = build_process_table(metadata_row, raw_row)
@@ -575,25 +651,38 @@ def process_alert(conn, alert_id, metadata_json, data_json):
     severity, confidence = compute_severity_and_confidence(anomaly_score, top_process)
     issue = determine_issue_label(top_process, top_metrics)
 
-    fingerprint = _fingerprint(top_process, anomaly_score)
-    cached_fields = _get_cached_explanation(fingerprint)
-
-    if cached_fields is not None:
-        print(f"[llm_layer] alert {alert_id}: reusing recent explanation (cooldown active)")
-        llm_fields = cached_fields
-    else:
-        prompt = build_prompt(top_process, top_metrics)
-        raw_response = call_gemma(prompt)
-        if raw_response is None:
-            # No LLM reachable: explain from the measured values instead.
-            llm_fields = build_rule_based_explanation(issue, top_process, top_metrics)
+    key = (top_process.get("name") if top_process else None, issue)
+    metrics = _metric_snapshot(top_process, top_metrics)
+    snapshot = _display_values(top_process, top_metrics)
+    now = time.time()
+    for expired_key, cached in list(_recent_calls.items()):
+        if now - cached[0] >= COOLDOWN_SECONDS:
+            del _recent_calls[expired_key]
+    entry = _recent_calls.get(key)
+    llm_fields = None
+    if entry:
+        _, previous, old_snapshot, fields = entry
+        finite_scores = all(math.isfinite(scaled) for _, _, scaled in top_metrics)
+        if (fields and finite_scores and _metrics_close(previous, metrics)
+                and _quotes_match(fields, old_snapshot, snapshot)):
+            engine = fields.get("engine") or "LLM"
+            if not engine.endswith(" (cached)"):
+                engine += " (cached)"
+            llm_fields = {**fields, "engine": engine}
+            print(f"[llm_layer] alert {alert_id}: reusing recent explanation (cooldown active)")
         else:
-            llm_fields = parse_llm_response(raw_response)
+            print(f"[llm_layer] alert {alert_id}: using current rule-based explanation (cooldown active)")
+    else:
+        raw_response = call_gemma(build_prompt(top_process, top_metrics))
         if raw_response is not None:
-            # Only cache genuine successes — a failed call shouldn't be
-            # "remembered" as the explanation for the whole cooldown window;
-            # let the next alert retry instead.
-            _store_explanation(fingerprint, llm_fields)
+            llm_fields = parse_llm_response(raw_response)
+            llm_fields["engine"] = last_llm_source or "LLM"
+            # Failed calls remain retryable on the next alert.
+            _recent_calls[key] = (time.time(), metrics, snapshot, llm_fields.copy())
+
+    if llm_fields is None:
+        llm_fields = build_rule_based_explanation(issue, top_process, top_metrics)
+        llm_fields["engine"] = RULE_BASED_ENGINE
 
     diagnosis = {
         "issue": issue,
@@ -601,6 +690,7 @@ def process_alert(conn, alert_id, metadata_json, data_json):
         "severity": severity,
         "suggested_action": llm_fields.get("suggested_action"),
         "confidence": confidence,
+        "engine": llm_fields.get("engine"),
     }
 
     write_diagnosis(conn, alert_id, diagnosis)

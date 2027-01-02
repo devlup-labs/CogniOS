@@ -33,10 +33,7 @@ def get_base_dir() -> str:
 def get_venv_python() -> str | None:
     """Finds project .venv python executable if available."""
     base_dir = get_base_dir()
-    if sys.platform == "win32":
-        venv_py = os.path.join(base_dir, ".venv", "Scripts", "python.exe")
-    else:
-        venv_py = os.path.join(base_dir, ".venv", "bin", "python")
+    venv_py = os.path.join(base_dir, ".venv", "bin", "python")
     return venv_py if os.path.isfile(venv_py) else None
 
 
@@ -190,12 +187,8 @@ def ensure_requirements(auto_install: bool = False, quiet: bool = False) -> bool
             print("\n[!] CogniOS is not running inside its project virtual environment.")
             print("Create and active the virtual environment first")
 
-            if sys.platform == "win32":
-                print("  python -m venv .venv")
-                print(r"  .venv\Scripts\Activate.ps1")
-            else:
-                print("  python -m venv .venv")
-                print("  source .venv/bin/activate")
+            print("  python -m venv .venv")
+            print("  source .venv/bin/activate")
 
             print("\nThen install the dependencies:")
             print("  python -m pip install -r requirements.txt")

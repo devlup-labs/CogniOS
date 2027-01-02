@@ -20,7 +20,7 @@ import signal
 import sqlite3
 import shutil
 import subprocess
-from datetime import datetime
+from datetime import datetime, timezone
 import pandas as pd
 import psutil
 
@@ -43,6 +43,7 @@ if not os.path.isabs(ALERTS_DB_PATH):
 SIMULATION_STATE_PATH = os.path.join(BASE_DIR, "simulation_state.json")
 
 # Subsystem Imports with Safe Fallbacks
+from os_doctor.alerts_db import read_model_status
 from blackbox.recorder import get_blackbox_conn, get_window_rows
 try:
     from blackbox.replay import replay, build_llm_context
@@ -104,7 +105,15 @@ def _parse_timestamp(raw_ts):
         except Exception:
             return ts_str.split("T")[-1].split(".")[0].split("+")[0]
     elif " " in ts_str:
-        return ts_str.split()[-1].split(".")[0]
+        # "YYYY-MM-DD HH:MM:SS" comes from SQLite's CURRENT_TIMESTAMP (e.g.
+        # diagnoses.created_at), which is always UTC: convert it to local time.
+        try:
+            dt = datetime.fromisoformat(ts_str.replace(" ", "T", 1))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.astimezone().strftime("%H:%M:%S")
+        except ValueError:
+            return ts_str.split()[-1].split(".")[0]
     return ts_str
 
 
@@ -444,6 +453,7 @@ def get_live_system_metrics():
             "memory_pct": live_ram,
             "memory_used_gb": used_gb,
             "memory_total_gb": total_gb,
+            "memory_available_gb": round(total_gb - used_gb, 2),
             "load_avg1": load1,
             "load_avg5": round(load1 * 0.95, 2),
             "load_avg15": round(load1 * 0.90, 2),
@@ -514,6 +524,7 @@ def get_live_system_metrics():
 
     mem_used_gb = round(mem.used / (1024**3), 2)
     mem_total_gb = round(mem.total / (1024**3), 1)
+    mem_available_gb = round(mem.available / (1024**3), 2)
     mem_pct = mem.percent
 
     now_str = time.strftime("%H:%M:%S")
@@ -539,6 +550,7 @@ def get_live_system_metrics():
         "memory_pct": mem_pct,
         "memory_used_gb": mem_used_gb,
         "memory_total_gb": mem_total_gb,
+        "memory_available_gb": mem_available_gb,
         "load_avg1": round(load1, 2),
         "load_avg5": round(load5, 2),
         "load_avg15": round(load15, 2),
@@ -781,6 +793,10 @@ def get_process_drilldown(pid):
         }
 
 
+def get_os_doctor_model_status():
+    return read_model_status(ALERTS_DB_PATH)
+
+
 def get_os_doctor_diagnoses(limit=20, severity_filter=None, search_query=None):
     """Fetches human-readable LLM diagnostic explanations from os_doctor/alerts.db."""
     diagnoses = []
@@ -862,7 +878,8 @@ def get_os_doctor_summary_stats():
         "critical_high_count": 0,
         "avg_confidence": 0.0,
         "latest_issue": "None",
-        "provider": "Ollama (gemma2:2b)"
+        # Which engine wrote the latest diagnosis (stored by os_doctor.llm_layer).
+        "provider": "No diagnoses yet"
     }
     try:
         if os.path.exists(ALERTS_DB_PATH):
@@ -886,9 +903,14 @@ def get_os_doctor_summary_stats():
                     stats["critical_high_count"] = row[1] or 0
                     stats["avg_confidence"] = round(row[2] or 60.0, 1)
                     
-                latest_row = cursor.execute("SELECT issue FROM diagnoses ORDER BY id DESC LIMIT 1").fetchone()
+                cols = {r[1] for r in cursor.execute("PRAGMA table_info(diagnoses)").fetchall()}
+                engine_sql = "engine" if "engine" in cols else "NULL"
+                latest_row = cursor.execute(
+                    f"SELECT issue, {engine_sql} FROM diagnoses ORDER BY id DESC LIMIT 1"
+                ).fetchone()
                 if latest_row and latest_row[0]:
                     stats["latest_issue"] = latest_row[0]
+                    stats["provider"] = latest_row[1] or "Engine not recorded"
                     
             conn.close()
     except Exception:
@@ -1487,6 +1509,20 @@ def format_ai_response_to_html(md_text: str) -> str:
     return "".join(formatted_chunks)
 
 
+def get_groq_api_key():
+    """The configured Groq key, or "" if none is set (placeholders don't count)."""
+    groq_key = os.environ.get("GROQ_API_KEY")
+    try:
+        from config import GROQ_API_KEY as CFG_GROQ_KEY
+        if not groq_key:
+            groq_key = CFG_GROQ_KEY
+    except Exception:
+        pass  # config could not be imported: use the environment value alone
+    if groq_key and groq_key != "your_groq_api_key_here" and len(groq_key) > 10:
+        return groq_key
+    return ""
+
+
 def get_ai_post_mortem(user_query=None, scrub_minutes=0, history=None, return_source=False):
     """Generates real-time AI post-mortem report using Groq / LLM query engine,
     falling back to local deterministic analysis if API key is not configured.
@@ -1502,17 +1538,10 @@ def get_ai_post_mortem(user_query=None, scrub_minutes=0, history=None, return_so
         context = build_llm_context(conn, crash_time=target_time)
         rep = replay(conn, crash_time=target_time, window_minutes=30)
         
-        groq_key = os.environ.get("GROQ_API_KEY")
-        try:
-            from config import GROQ_API_KEY as CFG_GROQ_KEY
-            if not groq_key:
-                groq_key = CFG_GROQ_KEY
-        except Exception:
-            pass
-            
+        groq_key = get_groq_api_key()
         groq_model = os.environ.get("GROQ_MODEL") or getattr(config, "GROQ_MODEL", "llama-3.3-70b-versatile")
 
-        if groq_key and groq_key != "your_groq_api_key_here" and len(groq_key) > 10:
+        if groq_key:
             if user_query:
                 ai_resp = query_telemetry(
                     user_query=user_query,

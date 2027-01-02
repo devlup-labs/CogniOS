@@ -71,6 +71,15 @@ Traditional OS schedulers are workload-agnostic. They don't know if the user is 
 - **Label Dictionary Mapping:** The mapping from cluster number to workload category is done via a predefined dictionary mapping.
 - **Threshold:** If the prediction confidence score for any individual workload category exceeds **80%**, the optimization layer triggers to actively prioritize that specific process.
 
+### Rule Engine: Strong and Weak Coding Signals
+
+The rule engine (`rules/rule_engine.py`) matches process names to workloads using `rules/process_vocab.py`. `CODING` names come in two strengths:
+
+- **Strong** (IDEs, editors, language servers): count as coding evidence whenever they are running.
+- **Weak** (shells, terminals, `tmux`, `git`, and interpreters such as `python3` and `node`): open on almost every desktop, so they count only when the process uses at least `RULE_WEAK_SIGNAL_CPU_THRESHOLD` CPU (default 10%, set in `config.py`). Below that they are ignored, however much RAM they use, so an idle desktop with a terminal open stays `IDLE`.
+
+CogniOS's own processes are ignored. They are recognised by pid, or by a command line that contains `cognios` or the project folder. The command line is checked only for weak and unrecognised names, so an editor or compiler working in a CogniOS folder still counts.
+
 ---
 
 ## 3. File Structure
@@ -364,7 +373,7 @@ cur.execute("""
 def generate_explanation(prediction: str, confidence: float, top_features: dict) -> str
 ```
 
-**Purpose:** Builds a structured JSON prompt from the workload prediction and top XGBoost feature importances, then sends it to the configured LLM (Ollama local or API). Returns a 2-sentence plain-English explanation of why the current workload was detected. Result is displayed on the dashboard.
+**Purpose:** Builds a structured JSON prompt from the workload prediction and top XGBoost feature importances, then sends it to the configured LLM API (Gemma 4, then Gemini, then a template fallback). Returns a 2-sentence plain-English explanation of why the current workload was detected. Result is displayed on the dashboard.
 
 ```python
 prompt = {
@@ -447,6 +456,17 @@ FocusOS reads from the shared CogniOS Telemetry Collector. Below are the signals
     vscode_active,               # 1 if VSCode is foreground app
 ]
 ```
+
+The PSI and thread features are read from these `layer1_sys` columns, averaged over the window:
+
+| Feature | Source column | If nothing was recorded |
+|---------|---------------|-------------------------|
+| `psi_cpu_some` | `cpu_psi_some_avg10` | `0.0` |
+| `psi_mem_some` | `memory_psi_some_avg10` | `0.0` |
+| `psi_io_some` | `io_psi_some_avg10` | `0.0` |
+| `thread_count_mean` | `num_threads` (all processes), divided by the number of CPU cores | estimated as `total_processes * 2.5 / cores` |
+
+`memory_psi_some_avg10` is a newer column. Existing databases get it automatically, and it is NULL in rows recorded before it was added; those rows are left out of the average.
 
 ---
 

@@ -27,6 +27,16 @@ class TestAlertsDb(unittest.TestCase):
             self.assertEqual(json.loads(row[0]), {"cpu_1_name": "x"})
             self.assertEqual(json.loads(row[1])["scaled"], {"a": 2.0})
 
+    def test_init_alerts_db_adds_skipped_to_old_tables(self):
+        conn = sqlite3.connect(":memory:")
+        self.addCleanup(conn.close)
+        conn.execute("CREATE TABLE alerts (id INTEGER PRIMARY KEY, timestamp REAL NOT NULL, metadata TEXT NOT NULL, data TEXT NOT NULL)")
+        conn.execute("INSERT INTO alerts (timestamp, metadata, data) VALUES (1.0, '{}', '{}')")
+        alerts_db.init_alerts_db(conn)
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(alerts)")}
+        self.assertIn("skipped", cols)
+        self.assertEqual(conn.execute("SELECT skipped FROM alerts").fetchone()[0], 0)
+
 
 class TestDiagnosisHelpers(unittest.TestCase):
 
@@ -86,9 +96,93 @@ class TestDiagnosisHelpers(unittest.TestCase):
              patch.object(llm_layer, "notify_critical"):
             llm_layer._recent_calls.clear()
             llm_layer.process_alert(conn, 1, json.dumps(self.METADATA), json.dumps(data))
-        cause, severity = conn.execute("SELECT cause, severity FROM diagnoses").fetchone()
+        cause, severity, engine = conn.execute("SELECT cause, severity, engine FROM diagnoses").fetchone()
         self.assertIn("firefox", cause)
         self.assertEqual(severity, "High")
+        self.assertEqual(engine, llm_layer.RULE_BASED_ENGINE)
+
+    def test_process_alert_records_the_llm_that_answered(self):
+        conn = sqlite3.connect(":memory:")
+        conn.execute(f"CREATE TABLE {config.ALERTS_TABLE_NAME} (id INTEGER PRIMARY KEY, timestamp REAL, metadata TEXT, data TEXT)")
+        llm_layer.init_diagnoses_table(conn)
+        data = {"raw": self.RAW, "scaled": self.SCALED, "anomaly_score": -0.2}
+
+        def fake_llm(prompt):
+            llm_layer.last_llm_source = "Groq (llama-3.3-70b-versatile)"
+            return '{"cause": "c", "suggested_action": "a"}'
+
+        with patch.object(llm_layer, "call_gemma", side_effect=fake_llm), \
+             patch.object(llm_layer, "notify_critical"):
+            llm_layer._recent_calls.clear()
+            llm_layer.process_alert(conn, 1, json.dumps(self.METADATA), json.dumps(data))
+        engine = conn.execute("SELECT engine FROM diagnoses").fetchone()[0]
+        self.assertEqual(engine, "Groq (llama-3.3-70b-versatile)")
+
+    def test_init_diagnoses_table_adds_engine_to_old_tables(self):
+        conn = sqlite3.connect(":memory:")
+        conn.execute("CREATE TABLE diagnoses (id INTEGER PRIMARY KEY, alert_id INTEGER NOT NULL, issue TEXT)")
+        llm_layer.init_diagnoses_table(conn)
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(diagnoses)")}
+        self.assertIn("engine", cols)
+
+    def test_malformed_alert_is_marked_skipped_and_not_refetched(self):
+        conn = sqlite3.connect(":memory:")
+        self.addCleanup(conn.close)
+        alerts_db.init_alerts_db(conn)
+        llm_layer.init_diagnoses_table(conn)
+        malformed_rows = [
+            (1.0, "{bad json", "{}"),                                     # invalid JSON
+            (2.0, "{}", "{}"),                                            # missing 'raw'/'scaled'
+            (3.0, "null", json.dumps({"raw": {}, "scaled": {}})),         # non-dict metadata
+            (4.0, "{}", "[]"),                                            # non-dict data payload
+            (5.0, "{}", json.dumps({"raw": "bad", "scaled": []})),        # non-dict raw/scaled
+        ]
+        for ts, metadata_json, data_json in malformed_rows:
+            conn.execute(
+                f"INSERT INTO {config.ALERTS_TABLE_NAME} (timestamp, metadata, data) VALUES (?, ?, ?)",
+                (ts, metadata_json, data_json),
+            )
+        conn.execute(
+            f"INSERT INTO {config.ALERTS_TABLE_NAME} (timestamp, metadata, data) VALUES (?, ?, ?)",
+            (6.0, json.dumps(self.METADATA), json.dumps({"raw": self.RAW, "scaled": self.SCALED})),
+        )
+        conn.commit()
+
+        pending = llm_layer.fetch_undiagnosed_alerts(conn)
+        self.assertEqual([r[0] for r in pending], [1, 2, 3, 4, 5, 6])
+        for alert_id, metadata_json, data_json in pending[:5]:
+            llm_layer.process_alert(conn, alert_id, metadata_json, data_json)
+
+        skipped = dict(conn.execute(f"SELECT id, skipped FROM {config.ALERTS_TABLE_NAME}").fetchall())
+        self.assertEqual(skipped, {1: 1, 2: 1, 3: 1, 4: 1, 5: 1, 6: 0})
+        self.assertEqual(conn.execute(f"SELECT COUNT(*) FROM {llm_layer.DIAGNOSES_TABLE_NAME}").fetchone()[0], 0)
+
+        remaining = llm_layer.fetch_undiagnosed_alerts(conn)
+        self.assertEqual([r[0] for r in remaining], [6])
+
+    def test_system_wide_explanation_does_not_point_at_a_process(self):
+        metrics = [("cpu_usage_percent", 96.0, 4.2)]
+        issue = llm_layer.determine_issue_label(None, metrics)
+        self.assertEqual(issue, "High CPU utilization")
+        result = llm_layer.build_rule_based_explanation(issue, None, metrics)
+        self.assertNotIn("that process", result["suggested_action"])
+        self.assertIn("No single process", result["suggested_action"])
+
+    def test_explanation_does_not_call_the_scaled_value_a_baseline_delta(self):
+        metrics = [("cpu_frequency_deviation", 1070.23, 1070.23)]
+        result = llm_layer.build_rule_based_explanation("CPU frequency change", None, metrics)
+        self.assertNotIn("from baseline", result["cause"])
+        self.assertIn("anomaly score +1070.2, typical is 0", result["cause"])
+
+    def test_frequency_and_context_switch_labels(self):
+        self.assertEqual(
+            llm_layer.determine_issue_label(None, [("cpu_frequency_deviation", 700.0, 700.0)]),
+            "CPU frequency change",
+        )
+        self.assertEqual(
+            llm_layer.determine_issue_label(None, [("involuntary_context_switch_rate", 80.0, 80.0)]),
+            "Scheduler congestion",
+        )
 
 
 class TestTrainedModels(unittest.TestCase):
