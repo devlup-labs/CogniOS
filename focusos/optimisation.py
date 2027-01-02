@@ -10,6 +10,7 @@ import psutil
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import config
 from config import DB_PATH, RULE_SYSTEM_CPU_CONTENTION
 from focusos.rules.process_vocab import is_protected_process, match_process_to_bucket
 from focusos.process_state import save_original, restore_all, restore_process, is_tracked, discard_entry
@@ -48,6 +49,34 @@ def get_cores():
         return [], []
     except Exception:
         return [], []
+
+
+def get_pin_cores(affinity_pin: bool = False) -> tuple[list[int], list[int]]:
+    """Returns (foreground, background) CPU lists; empty lists mean "do not pin".
+
+    Hybrid CPUs use P-cores and E-cores. Other CPUs are pinned only if
+    FOCUSOS_PIN_NON_HYBRID is set and the policy asks for it. The split is by
+    whole physical cores, so SMT siblings always stay on the same side.
+    """
+    try:
+        from collectors.cpu_topology import get_topology
+        topo = get_topology()
+        if topo.is_hybrid:
+            return topo.p_cores, topo.e_cores
+        groups = topo.smt_groups
+    except Exception:
+        return [], []
+
+    if not (affinity_pin and getattr(config, "FOCUSOS_PIN_NON_HYBRID", False)):
+        return [], []
+    if len(groups) < 2:
+        return [], []
+
+    # Background gets a quarter of the physical cores (at least one).
+    bg_count = max(1, len(groups) // 4)
+    fg = sorted(cpu for group in groups[:-bg_count] for cpu in group)
+    bg = sorted(cpu for group in groups[-bg_count:] for cpu in group)
+    return fg, bg
 
 
 _CAP_SYS_NICE_BIT = 23
@@ -123,10 +152,7 @@ def apply_policy(policy_dict: dict, state: dict, conn=None) -> list[dict]:
     now = time.time()
 
     # Hardware core assignment
-    total_cores = os.cpu_count() or 4
-    p_cores, e_cores = get_cores()
-    fg_cores = p_cores if p_cores else [c for c in range(total_cores) if c % 2 == 0] or [0]
-    bg_cores = e_cores if e_cores else [c for c in range(total_cores) if c % 2 != 0] or [total_cores - 1]
+    fg_cores, bg_cores = get_pin_cores(bool(policy_dict.get("affinity_pin")))
 
     # Iterate active processes
     for proc in psutil.process_iter(attrs=['pid', 'name']):

@@ -75,6 +75,8 @@ RULE_SCORE_WEIGHT_CPU = 0.55  # weight for CPU attribution in final score
 RULE_SCORE_WEIGHT_RAM = 0.20  # weight for RAM attribution
 RULE_SCORE_WEIGHT_EVIDENCE = 0.15  # weight for process evidence count
 RULE_SCORE_WEIGHT_PERSISTENCE = 0.10  # weight for temporal persistence
+# Hybrid CPUs are always pinned to P/E cores. Set True to also pin on other CPUs.
+FOCUSOS_PIN_NON_HYBRID = False
 
 # Blackbox config
 
