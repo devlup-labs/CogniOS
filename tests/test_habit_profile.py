@@ -11,7 +11,7 @@ import threading
 import time
 import unittest
 from datetime import datetime, timedelta
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
 import joblib
@@ -84,6 +84,8 @@ class _Base(unittest.TestCase):
         scaled = self.scaler.transform([[row[f] for f in ML_FEATURES]])
         return {
             "raw": {f: row[f] for f in ML_FEATURES},
+            "detectors": ["isolation_forest"],
+            "triggered_features": [],
             "scaled": {f: float(v) for f, v in zip(ML_FEATURES, scaled[0])},
             "workload_id": 2,
             "workload_name": "coding",
@@ -147,6 +149,14 @@ class TestScoring(_Base):
                 return self.scaler.transform([[self.hot[f] for f in ML_FEATURES]]), []
 
         self.assertIsNone(self.score(self.base, Flags(), ts())[1])
+
+    def test_habit_mode_keeps_a_sustained_spike_the_forest_excuses(self):
+        detector = SimpleNamespace(evaluate=lambda raw, prediction: (
+            ["sustained"] if prediction == 1 else ["isolation_forest"], [CPU]))
+        _, data = i_forest_predict.score_sample(
+            pd.DataFrame([self.hot]), self.model, self.scaler, 2, "coding", 0.9,
+            self.busy(), ts(), detector)
+        self.assertEqual((data["detectors"], data["rule"]), (["sustained"], "forest"))
 
     def test_fault_in_unprofiled_metrics_still_alerts_in_a_busy_hour(self):
         row = dict(self.hot)
@@ -475,7 +485,8 @@ class TestBenchmark(_Base):
         alerts, habit_alerts, stored = self.predict(self.hot)
         score = self.expected(self.hot)["anomaly_score"]
         self.assertEqual([sorted(a) for a in alerts],
-                         [["anomaly_score", "iso", "timestamp", "workload"]] * 4)
+                         [["anomaly_score", "detectors", "iso", "timestamp",
+                           "triggered_features", "workload"]] * 4)
         self.assertEqual({a["anomaly_score"] for a in alerts}, {score})
         self.assertEqual(habit_alerts, [])
         self.assertEqual(stored, [dict(self.expected(self.hot), focusos_confidence=0.85)] * 4)
