@@ -24,13 +24,24 @@ from config import SLIDING_WIND_N
 #     def get_window(self) -> list[dict]:
 #         # Returns a copy of the current buffer as a standard Python list.
 #         return list(self.buffer)
+
+# The columns extract_features() reads
+WINDOW_COLUMNS = (
+    "timestamp", "cpu_usage_percent", "memory_percent", "swap_percent",
+    "net_bytes_sent", "net_bytes_recv", "net_rate_mb_s", "udp_tcp_ratio",
+    "disk_read_mb_s", "disk_write_mb_s", "total_processes", "load_avg_1",
+    "cpu_ctx_switches", "cpu_user_time", "cpu_system_time", "process_data",
+)
+# id is the primary key, so SQLite stops after LIMIT rows. timestamp has no index.
+WINDOW_QUERY = f"SELECT {', '.join(WINDOW_COLUMNS)} FROM layer1_sys ORDER BY id DESC LIMIT ?"
+
+
 def get_window_from_db(db_path=DB_PATH, limit=SLIDING_WIND_N):
     conn = None
     try:
         conn = sqlite3.connect(db_path, timeout=10.0)
         # it will fetch last nth rows n=limit from the db
-        query = f"select * from layer1_sys order by timestamp desc limit {limit}"
-        df = pd.read_sql(query, conn)
+        df = pd.read_sql(WINDOW_QUERY, conn, params=(limit,))
         if df.empty:
             return None
         
