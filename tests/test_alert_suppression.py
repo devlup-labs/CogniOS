@@ -121,6 +121,16 @@ class TestSimilarity(TempDbCase):
         del stored["workload_id"]
         self.assertIsNone(self.match(self.marked_db(stored)))
 
+    def test_marked_alert_must_cover_every_detector(self):
+        forest, spike = "isolation_forest", "sustained"
+        for stored, new, similar in (
+                (None, [forest], True), (None, [spike], False), ([forest], [forest, spike], False),
+                ([spike], [spike], True), ([forest, spike], [forest], True), ([spike], [forest], False)):
+            with self.subTest(stored=stored, new=new):
+                old_alert = {**alert(), **({"detectors": stored} if stored else {})}
+                match = self.match(self.marked_db(old_alert), {**alert(), "detectors": new})
+                self.assertEqual(match is not None, similar)
+
     def test_rule_must_match(self):
         # Alerts stored without a rule came from the forest.
         for stored, new, similar in ((None, None, True), (None, "forest", True), ("quiet_hour", "quiet_hour", True),

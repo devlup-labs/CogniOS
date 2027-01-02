@@ -90,6 +90,10 @@ def _distance(data, metadata, old_data, old_metadata):
     # A quiet-hour alert (#132) is about the time of day, so a daytime answer does not cover it.
     if data.get("rule", "forest") != old_data.get("rule", "forest"):
         return None
+    # The marked alert must cover every detector: "forest is normal" says nothing about a sustained spike.
+    forest = ["isolation_forest"]  # alerts stored before "detectors" existed
+    if not set(data.get("detectors", forest)) <= set(old_data.get("detectors", forest)):
+        return None
     largest = 0.0
     for feature in ML_FEATURES:
         new, old = data["raw"][feature], old_data["raw"][feature]

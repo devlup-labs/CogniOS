@@ -285,6 +285,7 @@ Stops OS Doctor from storing an alert again after the user marked a similar one 
 
 - Both were scored against the same workload baseline.
 - Both were raised by the same rule. Alerts without a `rule` value came from the Isolation Forest.
+- The marked alert was raised by every detector that raised the new one. A `normal` answer on an Isolation Forest alert does not hide a sustained-spike alert. Alerts without a `detectors` value came from the Isolation Forest.
 - The process using the most CPU and the process using the most RAM have the same names. When the top process uses less than `RULE_CPU_ACTIVE_THRESHOLD` percent of one CPU core, the CPU is idle and its name is ignored. An alert with a missing name matches nothing.
 - The distance over the 24 raw features is at most the threshold.
 
