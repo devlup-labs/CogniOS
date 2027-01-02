@@ -23,6 +23,7 @@ from db import (
 import db
 from collectors.layer1_system import collect_layer1_metrics
 from collectors.layer2_process import collect_layer2_metrics
+from collectors.ebpf_runqlat import RunqLatencyCollector, COLUMNS as RUNQ_COLUMNS
 from config import DB_PATH
 import config
 from logging_utils import get_layer_logger
@@ -134,6 +135,8 @@ def run_layer1_loop(stop_event):
             f"(heartbeat gap = {crash_info['heartbeat_gap']:.1f}s)"
         )
 
+    runqlat = RunqLatencyCollector(log=logger)
+
     tick = 0
     # Sample once per second: sleep only for what's left of the second, so the
     # time spent collecting and writing (~0.3 s) doesn't stretch it to ~1.3 s.
@@ -145,6 +148,7 @@ def run_layer1_loop(stop_event):
             next_tick += 1.0
             try:
                 metrics = collect_layer1_metrics()
+                metrics.update(runqlat.sample())
 
                 # --- Write to permanent DB (cognios_telemetry.db) ---
                 write_layer1(
@@ -191,7 +195,7 @@ def run_layer1_loop(stop_event):
                     json.dumps(metrics['process_data']),
                     sum(metrics['num_threads']) if isinstance(metrics.get('num_threads'), list) else int(metrics.get('num_threads') or 0),
                     # OS Doctor columns + udp_tcp_ratio, passed by name
-                    **{col: metrics.get(col) for col in list(LAYER1_NEW_COLUMNS) + ['udp_tcp_ratio']}
+                    **{col: metrics.get(col) for col in [*LAYER1_NEW_COLUMNS, 'udp_tcp_ratio', *RUNQ_COLUMNS]}
                 )
 
                 # --- Write to BlackBox rolling-window DB ---
