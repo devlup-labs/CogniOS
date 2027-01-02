@@ -812,9 +812,7 @@ def get_os_doctor_diagnoses(limit=20, severity_filter=None, search_query=None):
             
             if check_tbl:
                 query = """
-                    SELECT d.id, d.alert_id, d.issue, d.cause, d.severity,
-                           d.suggested_action, d.confidence, d.created_at,
-                           a.metadata, a.data
+                    SELECT d.*, a.metadata, a.data
                     FROM diagnoses d
                     JOIN alerts a ON d.alert_id = a.id
                     ORDER BY d.id DESC
@@ -848,9 +846,15 @@ def get_os_doctor_diagnoses(limit=20, severity_filter=None, search_query=None):
                     except Exception:
                         data_obj = {}
 
+                    try:
+                        prompt = json.loads(row_dict.get("prompt_json") or "null")
+                    except (ValueError, TypeError):
+                        prompt = None
+
                     diagnoses.append({
                         "id": row_dict.get("id"),
                         "alert_id": row_dict.get("alert_id"),
+                        "prompt": prompt,
                         "issue": issue,
                         "cause": cause,
                         "severity": sev,
@@ -1517,9 +1521,12 @@ def get_groq_api_key():
     return ""
 
 
-def get_ai_post_mortem(user_query=None, scrub_minutes=0, history=None):
+def get_ai_post_mortem(user_query=None, scrub_minutes=0, history=None, *, sent_messages=None,
+                       known_names=None):
     """Generates real-time AI post-mortem report using Groq / LLM query engine,
     falling back to local deterministic analysis if API key is not configured."""
+    if sent_messages is not None:
+        sent_messages.clear()
     conn = None
     try:
         conn = get_blackbox_conn()
@@ -1540,7 +1547,9 @@ def get_ai_post_mortem(user_query=None, scrub_minutes=0, history=None):
                     model=groq_model,
                     api_key=groq_key,
                     crash_time=target_time,
-                    history=history
+                    history=history,
+                    sent_messages=sent_messages,
+                    known_names=known_names,
                 )
             else:
                 prompt = f"Telemetry Context:\n{context}\n\nUser Query: {user_query or 'Provide a short executive post-mortem analysis of recent telemetry anomalies.'}"
@@ -1556,7 +1565,9 @@ def get_ai_post_mortem(user_query=None, scrub_minutes=0, history=None):
                     system_prompt=sys_p,
                     model=groq_model,
                     stream=False,
-                    api_key=groq_key
+                    api_key=groq_key,
+                    sent_messages=sent_messages,
+                    known_names=known_names,
                 )
             if ai_resp:
                 return ai_resp

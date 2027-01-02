@@ -107,7 +107,7 @@ class TestDiagnosisHelpers(unittest.TestCase):
         llm_layer.init_diagnoses_table(conn)
         data = {"raw": self.RAW, "scaled": self.SCALED, "anomaly_score": -0.2}
 
-        def fake_llm(prompt):
+        def fake_llm(prompt, *, system_prompt, providers):
             llm_layer.last_llm_source = "Groq (llama-3.3-70b-versatile)"
             return '{"cause": "c", "suggested_action": "a"}'
 

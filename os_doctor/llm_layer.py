@@ -21,6 +21,7 @@ except ImportError:
 
 from os_doctor.alerts_db import create_connection, ensure_wal_mode, init_alerts_db
 import config
+from utils.llm_privacy import redact_messages, restore_names
 from config import ALERTS_DB_PATH, ALERTS_TABLE_NAME
 
 from dotenv import load_dotenv
@@ -363,13 +364,19 @@ last_llm_source: Optional[str] = None
 RULE_BASED_ENGINE = "Rule-based (no LLM reachable)"
 
 
-def call_llm(user_prompt: str, retries: int = 2) -> Optional[str]:
+def call_llm(user_prompt: str, retries: int = 2, *, system_prompt=SYSTEM_PROMPT, providers=None) -> Optional[str]:
     """
     Calls Groq API as primary engine, with fallback models and optional Gemini.
     Sets last_llm_source to the engine that answered.
     """
     global last_llm_source
     last_llm_source = None
+    if providers is None:
+        providers = []
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": user_prompt},
+    ]
     # 1. Primary: Groq API
     effective_groq_key = (
         os.environ.get("GROQ_API_KEY")
@@ -387,14 +394,12 @@ def call_llm(user_prompt: str, retries: int = 2) -> Optional[str]:
 
         try:
             client = Groq(api_key=effective_groq_key, timeout=15.0)
+            providers.append("Groq")
             for m in models_to_try:
                 try:
                     completion = client.chat.completions.create(
                         model=m,
-                        messages=[
-                            {"role": "system", "content": SYSTEM_PROMPT},
-                            {"role": "user", "content": user_prompt},
-                        ],
+                        messages=messages,
                         temperature=0.2,
                         max_tokens=300,
                         response_format={"type": "json_object"},
@@ -409,10 +414,7 @@ def call_llm(user_prompt: str, retries: int = 2) -> Optional[str]:
                         try:
                             completion = client.chat.completions.create(
                                 model=m,
-                                messages=[
-                                    {"role": "system", "content": SYSTEM_PROMPT},
-                                    {"role": "user", "content": user_prompt},
-                                ],
+                                messages=messages,
                                 temperature=0.2,
                                 max_tokens=300,
                             )
@@ -436,11 +438,13 @@ def call_llm(user_prompt: str, retries: int = 2) -> Optional[str]:
                     api_key=GEMMA_API_KEY,
                     http_options=types.HttpOptions(timeout=REQUEST_TIMEOUT_MS),
                 )
+                if "Gemini" not in providers:
+                    providers.append("Gemini")
                 response = client.models.generate_content(
                     model=GEMMA_MODEL,
                     contents=user_prompt,
                     config=types.GenerateContentConfig(
-                        system_instruction=SYSTEM_PROMPT,
+                        system_instruction=system_prompt,
                         response_mime_type="application/json",
                         temperature=0.2,
                         max_output_tokens=200,
@@ -550,6 +554,7 @@ def init_diagnoses_table(conn):
             severity          TEXT,
             suggested_action  TEXT,
             confidence        REAL,
+            prompt_json       TEXT,
             created_at        TEXT DEFAULT CURRENT_TIMESTAMP,
             engine            TEXT,
             FOREIGN KEY (alert_id) REFERENCES {ALERTS_TABLE_NAME}(id)
@@ -558,7 +563,7 @@ def init_diagnoses_table(conn):
     cursor = conn.cursor()
     cursor.execute(f"PRAGMA table_info({DIAGNOSES_TABLE_NAME})")
     cols = {row[1] for row in cursor.fetchall()}
-    for col, col_type in [("issue", "TEXT"), ("cause", "TEXT"), ("severity", "TEXT"),
+    for col, col_type in [("prompt_json", "TEXT"), ("issue", "TEXT"), ("cause", "TEXT"), ("severity", "TEXT"),
                           ("suggested_action", "TEXT"), ("confidence", "REAL"),
                           ("created_at", "TEXT DEFAULT CURRENT_TIMESTAMP"), ("engine", "TEXT")]:
         if col not in cols:
@@ -575,8 +580,8 @@ _last_doctor_alert_time = 0.0
 def write_diagnosis(conn, alert_id, diagnosis):
     conn.execute(
         f"""INSERT INTO {DIAGNOSES_TABLE_NAME}
-            (alert_id, issue, cause, severity, suggested_action, confidence, engine)
-            VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (alert_id, issue, cause, severity, suggested_action, confidence, engine, prompt_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
         (
             alert_id,
             diagnosis.get("issue"),
@@ -585,6 +590,7 @@ def write_diagnosis(conn, alert_id, diagnosis):
             diagnosis.get("suggested_action"),
             diagnosis.get("confidence"),
             diagnosis.get("engine"),
+            diagnosis.get("prompt_json"),
         ),
     )
     conn.commit()
@@ -651,7 +657,7 @@ def process_alert(conn, alert_id, metadata_json, data_json):
     severity, confidence = compute_severity_and_confidence(anomaly_score, top_process)
     issue = determine_issue_label(top_process, top_metrics)
 
-    key = (top_process.get("name") if top_process else None, issue)
+    key = (config.LLM_PRIVACY_MODE, top_process.get("name") if top_process else None, issue)
     metrics = _metric_snapshot(top_process, top_metrics)
     snapshot = _display_values(top_process, top_metrics)
     now = time.time()
@@ -660,6 +666,7 @@ def process_alert(conn, alert_id, metadata_json, data_json):
             del _recent_calls[expired_key]
     entry = _recent_calls.get(key)
     llm_fields = None
+    prompt = {"providers": [], "messages": [], "local_fallback": True, "cached": False}
     if entry:
         _, previous, old_snapshot, fields = entry
         finite_scores = all(math.isfinite(scaled) for _, _, scaled in top_metrics)
@@ -669,13 +676,26 @@ def process_alert(conn, alert_id, metadata_json, data_json):
             if not engine.endswith(" (cached)"):
                 engine += " (cached)"
             llm_fields = {**fields, "engine": engine}
+            prompt = {**fields["prompt"], "cached": True}
             print(f"[llm_layer] alert {alert_id}: reusing recent explanation (cooldown active)")
         else:
             print(f"[llm_layer] alert {alert_id}: using current rule-based explanation (cooldown active)")
     else:
-        raw_response = call_gemma(build_prompt(top_process, top_metrics))
+        messages, aliases = redact_messages([
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": build_prompt(top_process, top_metrics)},
+        ], [top_process["name"]] if top_process else [])
+        providers = []
+        raw_response = call_gemma(
+            messages[1]["content"], system_prompt=messages[0]["content"], providers=providers
+        )
+        prompt.update(providers=providers, messages=messages if providers else [],
+                      local_fallback=raw_response is None)
         if raw_response is not None:
             llm_fields = parse_llm_response(raw_response)
+            for field in ("cause", "suggested_action"):
+                llm_fields[field] = restore_names(llm_fields.get(field), aliases)
+            llm_fields["prompt"] = prompt
             llm_fields["engine"] = last_llm_source or "LLM"
             # Failed calls remain retryable on the next alert.
             _recent_calls[key] = (time.time(), metrics, snapshot, llm_fields.copy())
@@ -686,6 +706,7 @@ def process_alert(conn, alert_id, metadata_json, data_json):
 
     diagnosis = {
         "issue": issue,
+        "prompt_json": json.dumps(prompt),
         "cause": llm_fields.get("cause"),
         "severity": severity,
         "suggested_action": llm_fields.get("suggested_action"),
