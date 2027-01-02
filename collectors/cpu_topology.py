@@ -26,6 +26,7 @@ class CpuTopologyInfo:
         vendor_id: str,
         frequencies_khz: Dict[int, int],
         raw_data_available: bool,
+        smt_groups: Optional[List[List[int]]] = None,
     ):
         self.logical_cpus = logical_cpus
         self.physical_cores = physical_cores
@@ -40,6 +41,8 @@ class CpuTopologyInfo:
         self.vendor_id = vendor_id
         self.frequencies_khz = frequencies_khz
         self.raw_data_available = raw_data_available
+        # One list of logical CPUs per physical core; empty if sysfs gave no topology.
+        self.smt_groups = smt_groups or []
 
     def to_dict(self) -> dict:
         return {
@@ -56,6 +59,7 @@ class CpuTopologyInfo:
             "vendor_id": self.vendor_id,
             "frequencies_khz": self.frequencies_khz,
             "raw_data_available": self.raw_data_available,
+            "smt_groups": self.smt_groups,
         }
 
 
@@ -67,6 +71,8 @@ def detect_cpu_topology(base_sysfs: str = "/sys/devices/system/cpu") -> CpuTopol
     logical_cpus = 0
     core_map: Dict[int, List[int]] = {}
     socket_set = set()
+    # core_id repeats on every socket, so siblings are keyed by (socket, core_id).
+    siblings: Dict[Tuple[int, int], List[int]] = {}
     frequencies: Dict[int, int] = {}
     model_name = "Unknown CPU"
     vendor_id = "Unknown"
@@ -102,6 +108,7 @@ def detect_cpu_topology(base_sysfs: str = "/sys/devices/system/cpu") -> CpuTopol
                     topo_dir = os.path.join(base_sysfs, cdir, "topology")
 
                     if os.path.exists(topo_dir):
+                        core_id, package_id = None, 0
                         # Core ID
                         cid_file = os.path.join(topo_dir, "core_id")
                         if os.path.exists(cid_file):
@@ -117,9 +124,13 @@ def detect_cpu_topology(base_sysfs: str = "/sys/devices/system/cpu") -> CpuTopol
                         if os.path.exists(pkg_file):
                             try:
                                 with open(pkg_file) as f:
-                                    socket_set.add(int(f.read().strip()))
+                                    package_id = int(f.read().strip())
+                                    socket_set.add(package_id)
                             except Exception:
                                 pass
+
+                        if core_id is not None:
+                            siblings.setdefault((package_id, core_id), []).append(cpu_idx)
 
                     # CPU Frequency
                     freq_file = os.path.join(base_sysfs, cdir, "cpufreq/cpuinfo_max_freq")
@@ -221,6 +232,7 @@ def detect_cpu_topology(base_sysfs: str = "/sys/devices/system/cpu") -> CpuTopol
         vendor_id=vendor_id,
         frequencies_khz=frequencies,
         raw_data_available=raw_available,
+        smt_groups=sorted(sorted(cpus) for cpus in siblings.values()),
     )
 
 

@@ -336,6 +336,8 @@ Any user can *raise* a process's `nice` value, but *lowering* it — boosting th
 | `RLIMIT_NICE` = n ≥ 20 (`ulimit -e`) | Deprioritises background work and restores it; applies a boost only if its value is ≥ `20 - n` (e.g. n = 30 allows `-10`) |
 | root or `CAP_SYS_NICE` | Full policy: boosts foreground (`-10`/`-5`) and deprioritises background |
 
+**CPU pinning.** On hybrid CPUs (P/E cores, big.LITTLE) foreground work is pinned to the performance cores and background work to the efficiency cores. On other CPUs FocusOS does not pin by default. To enable it, set `FOCUSOS_PIN_NON_HYBRID = True` in `config.py`: for workloads whose policy has `affinity_pin`, background work is confined to a quarter of the physical cores (SMT siblings stay together) and the foreground gets the rest.
+
 ---
 
 ## Running Tests
