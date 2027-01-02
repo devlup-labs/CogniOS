@@ -9,6 +9,7 @@ import pandas as pd
 import sklearn
 
 from os_doctor.alerts_db import save_model_status, write_to_alerts_table
+from os_doctor.alert_suppression import find_normal_match
 from os_doctor.model_versions import training_version
 from os_doctor.sustained import SustainedDetector
 from os_doctor.featuring import get_inference_payload_predict, ML_FEATURES, scale_features
@@ -219,7 +220,12 @@ def flag_anomaly(get_workload_id=None):
                         "focusos_confidence": focusos_confidence,
                         "anomaly_score": round(anomaly_score[0], 4),
                     }
-                    write_to_alerts_table(data, metadata)
+                    match = find_normal_match(data, metadata)
+                    if match:
+                        print(f"[{name}] Alert skipped: similar to alert #{match[0]}, "
+                              f"marked normal (distance {match[1]:.2f})")
+                    else:
+                        write_to_alerts_table(data, metadata)
 
             except Exception as e:
                 print(f"[predict] Error in flag_anomaly: {e}")

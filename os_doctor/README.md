@@ -40,7 +40,7 @@ Isolation Forest Predictor (i_forest_predict.py)
         │      ▼
         │   Continue Monitoring
         │
-        └── predict() == -1 (Anomaly Detected)
+        └── predict() == -1 (Anomaly Detected; dropped if like one marked normal)
                │
                ▼
          alerts.db (alerts table)
@@ -68,6 +68,7 @@ os_doctor/
 │── i_forest_train.py     # Trains one Isolation Forest + scaler per workload
 │── i_forest_predict.py   # Live anomaly detection loop (run by the daemon)
 │── alerts_db.py          # alerts.db storage
+│── alert_suppression.py  # Skips alerts similar to ones marked normal
 │── llm_layer.py          # Diagnosis: LLM explanation, rule-based fallback, severity
 │── models/               # Trained iso_forest_<workload>.joblib + scaler_<workload>.joblib
 │── README.md             # This file
@@ -270,7 +271,42 @@ This module bridges transactional database storage and in-memory multi-dimension
 
 - Computes decision scores and checks for anomaly classification (predict == -1).
 
-Upon anomaly detection, packages both raw (human-readable) and scaled metric payloads into the alerts table for the LLM explanation layer and dashboard.
+Upon anomaly detection, packages both raw (human-readable) and scaled metric payloads.
+
+- Asks `find_normal_match()` whether the user already marked a similar alert as normal. If so, logs the alert number and skips it.
+
+- Otherwise stores the payload in the alerts table for the LLM explanation layer and dashboard.
+
+# `alert_suppression.py`
+
+Stops OS Doctor from storing an alert again after the user marked a similar one as `normal`.
+
+**What is compared.** A new alert is similar to an old one only if all of these hold:
+
+- Both were scored against the same workload baseline.
+- Both were raised by the same rule. Alerts without a `rule` value came from the Isolation Forest.
+- The marked alert was raised by every detector that raised the new one. A `normal` answer on an Isolation Forest alert does not hide a sustained-spike alert. Alerts without a `detectors` value came from the Isolation Forest.
+- The process using the most CPU and the process using the most RAM have the same names. When the top process uses less than `RULE_CPU_ACTIVE_THRESHOLD` percent of one CPU core, the CPU is idle and its name is ignored. An alert with a missing name matches nothing.
+- The distance over the 24 raw features is at most the threshold.
+
+**The distance.** Each feature gets its own distance, `|ln((u + new) / (u + old))|`, where `u` is the change that counts as noise for that feature. The alert distance is the largest of them, so one new bad metric is enough to raise the alert. With the default threshold, a value may at most about double or halve. For example, context switches going from 3000 to 3900 per second give `ln(4400 / 3500) = 0.23`, which is similar. Two kinds of features differ:
+
+- Percentages also compare the free part (`100 - value`), so memory going from 60% to 95% is not close.
+- Gradients and the CPU frequency deviation change sign often, so they count only when the value moves further from zero.
+
+**Settings** (`config.py`):
+
+- `OS_DOCTOR_SIMILARITY_THRESHOLD` (default 0.7): lower is stricter.
+- `OS_DOCTOR_FEEDBACK_EXPIRY_DAYS` (default 30): older answers are ignored. 0 or less turns skipping off.
+
+**Which answer counts.** The latest answer on a similar alert wins, so marking a newer similar alert as `real` brings the alerts back. A `normal` answer dated in the future (the clock was changed) is ignored. Any problem reading feedback stores the alert.
+
+**Limits.**
+
+- Answers are read from the `alert_feedback` table, added by issue #129. Without it, every alert is stored.
+- A skipped alert is not stored, so it does not appear in the dashboard.
+- When unsure, the alert is raised. A load whose top process or metrics jump between ticks can still raise a few alerts after one was marked normal.
+- Alerts are matched on the baseline used. Feedback given while a workload used the fallback model stops matching after you train that workload's own model.
 
 # `llm_layer.py`
 **Description:** Runs in the daemon and turns each new row in the `alerts` table into a row in the `diagnoses` table.

@@ -53,6 +53,16 @@ WORKLOADS = {
     },
 }
 
+# OS Doctor: how long a "normal" answer on an alert keeps silencing similar ones.
+# 0 or less turns suppression off.
+OS_DOCTOR_FEEDBACK_EXPIRY_DAYS = 30
+
+# OS Doctor: how close a new alert must be to a "normal" one to be skipped.
+# Distance = the largest single log ratio over all features. 0.7 is about ln 2, so
+# a value may at most about double or halve, plus one unit of noise near zero
+# (units are in os_doctor/alert_suppression.py). Lower = stricter.
+OS_DOCTOR_SIMILARITY_THRESHOLD = 0.7
+
 # FocusOS config
 COMPILERS = ["gcc", "g++", "clang", "make", "ninja", "rustc", "javac"]
 BROWSERS = ["chrome", "firefox", "brave", "msedge"]
