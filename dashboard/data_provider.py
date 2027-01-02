@@ -20,6 +20,7 @@ import signal
 import sqlite3
 import shutil
 import subprocess
+import threading
 from datetime import datetime, timezone
 import pandas as pd
 import psutil
@@ -609,6 +610,20 @@ def get_telemetry_history(limit=60):
         "disk_write": [0 for _ in range(limit)]
     })
 
+_scan_lock = threading.Lock()
+_scan_cache = None
+_scan_time = 0.0
+
+
+def _get_process_snapshot():
+    """Returns all processes, scanning at most once per refresh interval."""
+    global _scan_cache, _scan_time
+    with _scan_lock:
+        now = time.monotonic()
+        if _scan_cache is None or now - _scan_time >= config.AUTO_REFRESH:
+            _scan_cache = sample_top_processes(top_n=None)
+            _scan_time = now
+        return [dict(p) for p in _scan_cache]
 
 def get_top_processes_list(limit=10):
     """Retrieves live active process list (PID, Name, CPU%, RAM%)."""
@@ -627,7 +642,7 @@ def get_top_processes_list(limit=10):
         return dynamic_procs[:limit]
 
     try:
-        procs = sample_top_processes(top_n=limit)
+        procs = _get_process_snapshot()[:limit]
         return procs
     except Exception:
         procs = []
@@ -699,14 +714,13 @@ def get_os_doctor_anomaly_score():
 def get_resource_hogs_heatmap():
     """Fetches top 18 processes sorted by resource consumption for the heatmap."""
     hogs = []
-    for p in psutil.process_iter(['pid', 'name', 'cpu_percent', 'memory_percent']):
+    for info in _get_process_snapshot():
         try:
-            info = p.info
             cpu = info.get('cpu_percent') or 0.0
             ram = info.get('memory_percent') or 0.0
             total_impact = cpu + ram
-            
             color = "#00f5c4"  # Normal
+            
             if total_impact > 30:
                 color = "#ef4444"  # High risk
             elif total_impact > 15:
