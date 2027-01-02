@@ -1,0 +1,41 @@
+name: pr-check
+
+# pull_request_target gives a token that can comment on PRs from forks. That is
+# safe only because nothing from the PR is checked out or run: the checkout is
+# the default branch (never add a `ref:` to the PR head), and the PR text is
+# only read from the event file.
+# GitHub blocks this event on public repositories by default, so runs end in
+# "startup failure" until an admin allows it in an Actions policy:
+# https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target
+on:
+  pull_request_target:
+    types: [opened, edited, synchronize]
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: write
+
+# Do not cancel a run while it is writing the comment.
+concurrency:
+  group: pr-check-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  pr-check:
+    runs-on: ubuntu-latest
+    if: github.event.pull_request.user.type != 'Bot'
+    steps:
+      # continue-on-error: an outage must not turn the PR red.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+        continue-on-error: true
+        timeout-minutes: 2
+
+      - name: Comment with what is missing
+        run: python3 .github/scripts/pr_check.py
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        continue-on-error: true
+        timeout-minutes: 5

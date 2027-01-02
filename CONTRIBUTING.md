@@ -292,6 +292,12 @@ Before opening a Pull Request:
 * You updated the relevant docs (README, module README, CONTRIBUTING).
 * You filled in the PR template, including how you tested it.
 
+An automatic comment on your PR lists what is missing, and it is updated when you
+edit the description or push commits. Keep every checkbox line of the PR template,
+unticked if it does not apply. After you star the repository or get the issue
+assigned, edit the description to run the check again. The comment does not block
+merging or replace review.
+
 Keep pull requests **small and focused**: one issue per PR, no unrelated
 reformatting or renames, no new dependencies without discussing them in the
 issue first. Large changes are easier to review as a series of small PRs.
