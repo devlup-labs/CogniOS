@@ -60,7 +60,6 @@ class TestDoctorPrivacy(PrivacyCase):
         self.groq = self.enterContext(patch.object(doctor, "Groq"))
         self.send = self.groq.return_value.chat.completions.create
         self.enterContext(patch.object(doctor, "GEMMA_API_KEY", ""))
-        self.post = self.enterContext(patch.object(doctor.requests, "post"))
 
     def diagnose(self, pid=42):
         metadata = {"cpu_1_name": "private-app", "cpu_1_pid": pid, "cpu_1_status": "running"}
@@ -89,6 +88,17 @@ class TestDoctorPrivacy(PrivacyCase):
         self.assertEqual(cached["messages"], preview["messages"])
         self.assertEqual(self.send.call_count, 2)
 
+    def test_changing_privacy_mode_does_not_reuse_raw_prompt(self):
+        self.send.return_value.choices[0].message.content = '{"cause":"high CPU"}'
+        config.LLM_PRIVACY_MODE = "off"
+        _, _, raw = self.diagnose()
+        self.assertIn("private-app", str(raw))
+        config.LLM_PRIVACY_MODE = "redact"
+        _, _, redacted = self.diagnose()
+        self.assertFalse(redacted["cached"])
+        self.assertNotIn("private-app", str(redacted))
+        self.assertEqual(self.send.call_count, 2)
+
     def test_gemini_uses_the_same_redacted_prompt(self):
         self.groq.side_effect = RuntimeError("unavailable")
         with patch.object(doctor, "genai") as genai, patch.object(doctor, "types") as types, \
@@ -104,13 +114,12 @@ class TestDoctorPrivacy(PrivacyCase):
         self.assertNotIn("private-app", str(preview))
 
     def test_local_explanation_preserves_attempted_prompt(self):
-        self.groq.side_effect = RuntimeError("unavailable")
-        self.post.return_value.status_code = 503
+        self.send.side_effect = RuntimeError("unavailable")
         cause, _, preview = self.diagnose()
         self.assertIn("private-app", cause)
         self.assertTrue(preview["local_fallback"])
         self.assertNotIn("private-app", str(preview))
-        self.assertEqual(self.post.call_args.kwargs["json"]["prompt"], preview["messages"][1]["content"])
+        self.assertEqual(self.send.call_args.kwargs["messages"], preview["messages"])
 
 
 class TestChatPrivacy(PrivacyCase):

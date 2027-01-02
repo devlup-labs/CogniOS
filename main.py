@@ -15,13 +15,27 @@ if BASE_DIR not in sys.path:
 def _get_venv_python():
     """Returns the path to the virtual environment python executable if it exists."""
     candidates = [
-        os.path.join(BASE_DIR, ".venv", "Scripts", "python.exe") if sys.platform == "win32" else os.path.join(BASE_DIR, ".venv", "bin", "python"),
+        os.path.join(BASE_DIR, ".venv", "bin", "python"),
         os.path.expanduser("~/venv/bin/python"),
     ]
     for candidate in candidates:
         if os.path.isfile(candidate):
             return candidate
     return None
+
+
+def _check_supported_platform(platform=None):
+    """CogniOS reads Linux kernel interfaces, so unsupported systems fail fast."""
+    if platform is None:
+        platform = sys.platform
+    if platform.startswith("linux"):
+        return True
+    print(
+        "[!] CogniOS requires Linux (it reads /proc and /sys). "
+        "On Windows, run it inside WSL2. macOS is not supported.",
+        file=sys.stderr,
+    )
+    return False
 
 
 def _ensure_environment(install_deps=False):
@@ -89,6 +103,9 @@ def _daemon_running():
 
 
 def main(ui_mode="desktop", install_deps=False):
+    if not _check_supported_platform():
+        raise SystemExit(1)
+
     if not _ensure_environment(install_deps):
         # SystemExit instead of return false to ensure proper exit code for CI/CD pipelines and scripts.
         raise SystemExit(1)

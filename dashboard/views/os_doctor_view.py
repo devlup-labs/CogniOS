@@ -5,11 +5,14 @@ from html import escape
 import streamlit as st
 import plotly.graph_objects as go
 import dashboard.data_provider as dp
+from dashboard.views.live_fragment import live_fragment
 import config
 
 
-@st.fragment(run_every=2)
+@live_fragment
 def render():
+    loaded, errors = dp.get_os_doctor_model_status() or (None, "")
+
     diag_score = dp.get_os_doctor_anomaly_score()
     hogs = dp.get_resource_hogs_heatmap()
     stats = dp.get_os_doctor_summary_stats()
@@ -17,8 +20,18 @@ def render():
     score_val = diag_score.get('score', 12)
     score_status = diag_score.get('status', 'LOW RISK')
 
+    if loaded == 0:
+        st.error("Anomaly detection is unavailable. No models loaded.\n\n" + errors)
+        score_status = "UNAVAILABLE"
+        score_val = None
+    elif errors:
+        st.warning("Some workload models failed to load.\n\n" + errors)
+
     # Color scheme based on anomaly severity
-    if score_val > 75 or "HIGH" in score_status:
+    if score_val is None:
+        score_color = bar_color = "#94a3b8"
+        score_bg = "rgba(148, 163, 184, 0.15)"
+    elif score_val > 75 or "HIGH" in score_status:
         score_color = "#ef4444"
         score_bg = "rgba(239, 68, 68, 0.15)"
         bar_color = "#ef4444"
@@ -41,7 +54,7 @@ def render():
                     <span style="color:#00f5c4;"><i class="fa-solid fa-stethoscope"></i></span> OS Doctor AI Diagnostics
                 </h1>
                 <p class="cognios-header-sub">
-                    ISOLATION FOREST ANOMALY SENTINEL // OLLAMA & GROQ REASONING ENGINE
+                    ISOLATION FOREST ANOMALY SENTINEL // GROQ & GEMINI REASONING ENGINE
                 </p>
             </div>
             <div class="cognios-header-badges">
@@ -220,7 +233,7 @@ def render():
         diagnoses = dp.get_os_doctor_diagnoses(limit=15, severity_filter=sev_filter, search_query=search_query)
 
         if not diagnoses:
-            st.info("No AI diagnoses matching filter criteria. Telemetry operating within baseline thresholds.")
+            st.info("No AI diagnoses match the current filters.")
         else:
             for diag in diagnoses:
                 sev_str = (diag['severity'] or "Low").upper()

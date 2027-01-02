@@ -4,11 +4,14 @@ import sys
 import os
 sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
+import psutil
+
 import config
 from focusos.rules.process_vocab import (
     match_process_to_bucket,
     WORKLOAD_BUCKETS,
     is_protected_process,
+    is_weak_signal,
 )
 from focusos.attribution import (
     compute_cpu_attribution,
@@ -18,11 +21,46 @@ from focusos.attribution import (
 )
 
 
+# Trailing separator so a sibling folder such as <root>-old does not match
+_PROJECT_ROOT = os.path.join(os.path.normcase(os.path.dirname(os.path.abspath(config.__file__))), "").lower()
+
+
+def _is_cognios_process(proc: dict, cache: dict) -> bool:
+    """Returns True if the process is part of CogniOS itself (daemon, launcher or dashboard).
+
+    The launcher and dashboard run as a plain Python interpreter, so the name is not enough;
+    they are recognised by pid or command line.
+    """
+    pid = proc.get("pid")
+    if pid is not None and pid == os.getpid():
+        return True
+    if pid in cache:
+        return cache[pid]
+
+    cmdline = proc.get("cmdline")
+    # psutil.Process(None) means the current process, so never look up a missing pid
+    if cmdline is None and pid is not None:
+        try:
+            cmdline = psutil.Process(pid).cmdline()
+        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+            cmdline = None
+
+    text = (cmdline if isinstance(cmdline, str) else " ".join(cmdline or [])).lower()
+    is_own = "cognios" in text or _PROJECT_ROOT in text
+    if pid is not None:
+        cache[pid] = is_own
+    return is_own
+
+
 def evaluate(processes: list[dict], system_metrics: dict) -> dict:
     """Evaluates process snapshot and system metrics against deterministic rules.
     
+    CogniOS's own processes are ignored. Weak CODING signals (shells, interpreters,
+    terminals) count only at or above RULE_WEAK_SIGNAL_CPU_THRESHOLD, whatever their RAM.
+
     Args:
         processes: List of process dicts containing 'name', 'pid', 'cpu_percent', 'memory_rss_mb' (or 'memory_info').
+            An optional 'cmdline' avoids a psutil lookup when checking for CogniOS's own processes.
         system_metrics: Dict with system-level metrics like 'cpu_usage_percent', 'memory_used'.
         
     Returns:
@@ -40,7 +78,6 @@ def evaluate(processes: list[dict], system_metrics: dict) -> dict:
     """
     system_cpu = max(0.1, float(system_metrics.get("cpu_usage_percent", 0.0)))
     try:
-        import psutil
         total_cores = int(system_metrics.get("core_count") or psutil.cpu_count() or 1)
     except Exception:
         total_cores = int(system_metrics.get("core_count") or 1)
@@ -67,12 +104,22 @@ def evaluate(processes: list[dict], system_metrics: dict) -> dict:
         # Backward-compatibility: if configured as percentage/ratio <= 1.0, scale to system MB
         ram_threshold = (ram_threshold / 100.0) * system_ram_mb if ram_threshold > 0.05 else ram_threshold * system_ram_mb
 
+    weak_cpu_threshold = getattr(config, "RULE_WEAK_SIGNAL_CPU_THRESHOLD", 10.0)
+    own_process_cache = {}
+
     for proc in processes:
         if not isinstance(proc, dict):
             continue
 
         name = proc.get("name", "")
         if is_protected_process(name):
+            continue
+
+        matched_bucket = match_process_to_bucket(name)
+        weak_signal = matched_bucket == "CODING" and is_weak_signal(name)
+
+        # Known apps (an editor or compiler) are the user's work even on a CogniOS folder
+        if (matched_bucket is None or weak_signal) and _is_cognios_process(proc, own_process_cache):
             continue
 
         cpu = float(proc.get("cpu_percent") if proc.get("cpu_percent") is not None else (proc.get("cpu") or 0.0))
@@ -86,7 +133,9 @@ def evaluate(processes: list[dict], system_metrics: dict) -> dict:
             elif hasattr(mem_info, "rss"):
                 ram_mb = float(mem_info.rss) / (1024 * 1024)
         
-        matched_bucket = match_process_to_bucket(name)
+        # Idle shell/interpreter: no CODING evidence, and not UNKNOWN either (that would block IDLE)
+        if weak_signal and cpu < weak_cpu_threshold:
+            continue
 
         # Relevance filter: process must meet CPU/RAM threshold or be an explicit vocab match
         if cpu >= cpu_threshold or ram_mb >= ram_threshold or matched_bucket is not None:

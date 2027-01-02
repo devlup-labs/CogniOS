@@ -19,6 +19,9 @@ ALERTS_TABLE_NAME = "alerts"
 OS_DOCTOR_MODELS_DIR = os.path.join(BASE_DIR, "os_doctor", "models")
 MODEL_PATH = os.path.join(OS_DOCTOR_MODELS_DIR, "iso_forest_model.joblib")
 SCALER_PATH = os.path.join(OS_DOCTOR_MODELS_DIR, "robust_scaler.joblib")
+OS_DOCTOR_WINDOW_SEC = 150  # telemetry used as the baseline
+OS_DOCTOR_MAX_GAP_SEC = 10  # a longer pause between two rows means a suspend, reboot or restart
+OS_DOCTOR_WARMUP_SEC = 120  # telemetry needed after such a gap before inference continues
 
 # Workload-specific baselines.
 # Integer ID -> { name, table, model_path, scaler_path }
@@ -60,6 +63,7 @@ GAMES = ["steam", "csgo", "dota2", "hl2_linux", "minecraft"]
 # FocusOS Rule Engine Config
 RULE_CPU_ACTIVE_THRESHOLD = 2.0   # process CPU% to be "relevant"
 RULE_RAM_ACTIVE_THRESHOLD = 150.0  # process RAM RSS in MB to be "relevant"
+RULE_WEAK_SIGNAL_CPU_THRESHOLD = 10.0  # CPU% a shell/interpreter needs to count as CODING evidence
 RULE_SYSTEM_CPU_CONTENTION = 35.0  # system CPU% before optimization triggers
 RULE_ATTRIBUTION_THRESHOLD = 0.40  # workload must own >=40% of active CPU
 RULE_PERSISTENCE_COUNT = 3     # consecutive cycles before CONFIRMED

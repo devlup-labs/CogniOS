@@ -15,11 +15,6 @@ from utils.llm_privacy import redact_messages, restore_names
 from groq import Groq
 from blackbox.recorder import get_blackbox_conn
 from blackbox.replay import build_llm_context
-from config import (
-    GROQ_API_KEY,
-    GROQ_MODEL,
-    BLACKBOX_CHAT_HISTORY_MAX_EXCHANGES,
-)
 
 load_dotenv()
 
@@ -206,7 +201,7 @@ def query_telemetry(
     user_query: str,
     conn: sqlite3.Connection | None = None,
     stream: bool = True,
-    model: str = GROQ_MODEL,
+    model: str = config.GROQ_MODEL,
     api_key: str | None = None,
     crash_time: float | None = None,
     crash_info: dict | None = None,
@@ -253,7 +248,7 @@ def query_telemetry(
 
         messages = _trim_chat_history(
             active_history,
-            BLACKBOX_CHAT_HISTORY_MAX_EXCHANGES
+            config.BLACKBOX_CHAT_HISTORY_MAX_EXCHANGES
         )
 
         request_history = [
@@ -290,7 +285,7 @@ def query_telemetry(
 
         trimmed_history = _trim_chat_history(
             updated_history,
-            BLACKBOX_CHAT_HISTORY_MAX_EXCHANGES
+            config.BLACKBOX_CHAT_HISTORY_MAX_EXCHANGES
         )
 
         active_history[:] = trimmed_history
@@ -341,7 +336,7 @@ def _groq_chat_completion(client, model, messages, stream, max_tokens, temperatu
 def ask_groq(
     user_content: str,
     system_prompt: str = SYSTEM_PROMPT,
-    model: str = GROQ_MODEL,
+    model: str = config.GROQ_MODEL,
     stream: bool = True,
     api_key: str | None = None,
     history: list | None = None,
@@ -349,7 +344,7 @@ def ask_groq(
     sent_messages: list | None = None,
     known_names: set | None = None,
 ) -> str:
-    effective_api_key = api_key or os.environ.get("GROQ_API_KEY") or GROQ_API_KEY
+    effective_api_key = api_key or os.environ.get("GROQ_API_KEY") or config.GROQ_API_KEY
     if not effective_api_key or effective_api_key == "your_groq_api_key_here":
         raise ValueError(
             "GROQ_API_KEY is not set or contains the default placeholder. "

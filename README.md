@@ -146,7 +146,7 @@ Gathers low-overhead telemetry directly from the Linux kernel and `psutil`:
 ### 2. OS Doctor (`os_doctor/`)
 Detects and explains performance anomalies relative to the user's current activity:
 - **Workload-Specific Isolation Forests (`i_forest_predict.py`)**: Dynamically switches between Isolation Forest models and `RobustScaler` baselines (`idle`, `browsing`, `coding`, `gaming`) based on FocusOS's live workload classification. `browsing`, `coding` and `gaming` are committed; train `idle` (or retrain any baseline on your own machine) with `collect_training.py` and `i_forest_train.py` — see [`os_doctor/README.md`](os_doctor/README.md). A missing baseline falls back to `coding`.
-- **LLM Diagnosis with Rule-Based Fallback (`llm_layer.py`)**: Correlates the worst-offending process (`CPU peak %` or `RAM peak MB`) with the most deviant system metrics (in IQR units) and asks **Groq** (then Gemini, then a local Ollama) for a root cause and remediation. Severity and confidence are computed deterministically; if no LLM is reachable, the explanation is built from the measured values alone.
+- **LLM Diagnosis with Rule-Based Fallback (`llm_layer.py`)**: Correlates the worst-offending process (`CPU peak %` or `RAM peak MB`) with the most deviant system metrics (in IQR units) and asks **Groq** (then Gemini) for a root cause and remediation. Severity and confidence are computed deterministically; if no LLM is reachable, the explanation is built from the measured values alone.
 
 ### 3. FocusOS (`focusos/`)
 Classifies active workloads and adapts Linux process scheduling priorities:
@@ -227,13 +227,18 @@ CogniOS/
 | **Storage Engine** | SQLite 3 in Write-Ahead Logging (`WAL`) mode |
 | **Workload Classification** | XGBoost, scikit-learn, Deterministic Rule Attribution |
 | **Anomaly Detection** | Workload-Specific Isolation Forests & `RobustScaler` (scikit-learn, joblib) |
-| **AI Explainability & Synthesis** | Groq Cloud API (model set by `GROQ_MODEL`) with Gemini / Ollama fallback and a no-LLM rule-based fallback |
+| **AI Explainability & Synthesis** | Groq Cloud API (model set by `GROQ_MODEL`) with Gemini fallback and a no-LLM rule-based fallback |
 | **Frontend & Desktop UI** | Streamlit, Plotly, PySide6 (`QtWebEngineWidgets`) |
 | **System Integration** | `systemd` user service, `os.setpriority`, `libnotify` (`notify-send`) |
 
 ---
 
 ## Getting Started
+
+> **Platform support:** CogniOS is **Linux-only** because it reads Linux kernel interfaces
+> (`/proc`, `/proc/pressure/*`, `/sys`). On Windows, run it inside **WSL2** (Ubuntu
+> recommended). Native Windows and macOS are not supported; `main.py` exits with a clear
+> message on those platforms.
 
 ### Option 1: One-Command Linux Installation (Recommended)
 
@@ -253,6 +258,8 @@ sudo bash install.sh
 ```
 
 > Run the installer with `sudo` from your normal user account (not a root login) so the service and database files are owned by your user.
+
+For unattended installs, set `COGNIOS_START_DAEMON=1` to start the daemon without asking or `COGNIOS_START_DAEMON=0` to skip it (e.g. `sudo COGNIOS_START_DAEMON=0 bash install.sh`). Without a terminal to ask on, the installer leaves the daemon stopped; start it later with `cognios start`.
 
 #### CLI Commands
 
@@ -334,7 +341,7 @@ Any user can *raise* a process's `nice` value, but *lowering* it — boosting th
 ## Data sent to AI providers
 
 OS Doctor can send a process name, PID, parent PID, status and system metrics to
-Groq or Gemini, with Ollama as a local fallback. BlackBox sends Groq a telemetry
+Groq or Gemini. BlackBox sends Groq a telemetry
 summary, event timeline and crash signals. Chat also includes your question and
 recent conversation. A failed request may still have reached the provider.
 

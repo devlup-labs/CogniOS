@@ -12,7 +12,7 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from config import DB_PATH, RULE_SYSTEM_CPU_CONTENTION
 from focusos.rules.process_vocab import is_protected_process, match_process_to_bucket
-from focusos.process_state import save_original, restore_all, restore_process, is_tracked
+from focusos.process_state import save_original, restore_all, restore_process, is_tracked, discard_entry
 import db
 
 
@@ -150,9 +150,12 @@ def apply_policy(policy_dict: dict, state: dict, conn=None) -> list[dict]:
             if is_target and target_nice != 0 and target_nice >= min_nice and old_nice >= min_nice:
                 new_nice = target_nice
                 # Save initial scheduling state before modification
-                save_original(proc, workload)
+                was_tracked = is_tracked(pid)
+                saved = save_original(proc, workload)
+                nice_changed = False
                 try:
                     proc.nice(target_nice)
+                    nice_changed = True
                     if policy_dict.get("affinity_pin") and fg_cores:
                         proc.cpu_affinity(fg_cores)
                     
@@ -178,6 +181,8 @@ def apply_policy(policy_dict: dict, state: dict, conn=None) -> list[dict]:
                             action_record["reason"], 1
                         )
                 except (psutil.AccessDenied, psutil.NoSuchProcess) as e:
+                    if not nice_changed and saved and not was_tracked:
+                        discard_entry(pid)
                     actions_log.append({
                         "pid": pid, "process_name": p_name, "workload": workload,
                         "action": "nice_failed", "old_value": str(old_nice), "new_value": str(target_nice),
@@ -187,9 +192,12 @@ def apply_policy(policy_dict: dict, state: dict, conn=None) -> list[dict]:
             elif not is_target and bg_nice != 0 and old_nice < bg_nice and old_nice >= min_nice:
                 new_nice = bg_nice
                 # Save initial scheduling state before modification
-                save_original(proc, workload)
+                was_tracked = is_tracked(pid)
+                saved = save_original(proc, workload)
+                nice_changed = False
                 try:
                     proc.nice(bg_nice)
+                    nice_changed = True
                     if bg_cores:
                         proc.cpu_affinity(bg_cores)
                     
@@ -215,7 +223,8 @@ def apply_policy(policy_dict: dict, state: dict, conn=None) -> list[dict]:
                             action_record["reason"], 1
                         )
                 except (psutil.AccessDenied, psutil.NoSuchProcess):
-                    pass
+                    if not nice_changed and saved and not was_tracked:
+                        discard_entry(pid)
 
         except (psutil.NoSuchProcess, psutil.ZombieProcess, psutil.AccessDenied):
             continue
@@ -230,9 +239,16 @@ def restore_workload_state(conn=None) -> int:
     
     if conn and restored_count > 0:
         db.write_optimization_event(
-            conn, now, 0, "SYSTEM", "RESTORE_ALL",
-            "MODIFIED", "ORIGINAL",
-            f"Restored {restored_count} process priorities to initial values", 1
+            conn,
+            now,
+            0,
+            "SYSTEM",
+            "RESTORE_ALL",
+            "restore",
+            "MODIFIED",
+            "ORIGINAL",
+            f"Restored {restored_count} process priorities to initial values",
+            1,
         )
     return restored_count
 
