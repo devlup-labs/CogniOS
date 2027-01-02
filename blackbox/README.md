@@ -335,3 +335,7 @@ python3 -m blackbox.nl_query
   limit — don't loosen either without checking prompt size against your
   tier's TPM budget.
 
+
+## Crash incidents
+
+When the daemon detects a crash, it copies the pre-crash window into the `blackbox_incidents` table before writing any new telemetry. The 30-minute pruning never touches this table. The newest `BLACKBOX_MAX_INCIDENTS` incidents (default 10, in `config.py`) are kept. Pick one under **Timeline source** in the BlackBox view to replay it.
