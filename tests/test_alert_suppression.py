@@ -298,7 +298,8 @@ class TestFlagAnomaly(TempDbCase):
         path, direct = self.new_path(), self.new_path()
         out = self.run_loop(path, [alert(), alert()])
         data = {
-            "raw": RAW, "scaled": RAW, "workload_id": 2, "workload_name": "coding",
+            "raw": RAW, "detectors": ["isolation_forest"], "triggered_features": [],
+            "scaled": RAW, "workload_id": 2, "workload_name": "coding",
             "focusos_confidence": 0.85, "anomaly_score": -0.1,
         }
         for _ in range(2):
